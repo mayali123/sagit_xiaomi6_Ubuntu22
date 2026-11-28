@@ -1,5 +1,7 @@
 # 小米 6 Ubuntu 22.04 · R7 内核
 
+[中文](README.md) | [English](README.en.md)
+
 适用于小米 6（`sagit` / Snapdragon 835），基于 Linux 6.0，包含内核、设备树、驱动源码及构建工具。桌面功能需要配套 Ubuntu 用户空间和固件。
 
 [观看实机演示视频（Bilibili）](https://www.bilibili.com/video/BV16DHV6wE5Z/)
