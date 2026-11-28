@@ -2,7 +2,7 @@
 
 适用于小米 6（`sagit` / Snapdragon 835），基于 Linux 6.0，包含内核、设备树、驱动源码及构建工具。桌面功能需要配套 Ubuntu 用户空间和固件。
 
-[观看实机演示视频（Bilibili）](https://www.bilibili.com/video/BV1cAWy6pEV7/)
+[观看实机演示视频（Bilibili）](https://www.bilibili.com/video/BV16DHV6wE5Z/)
 
 ## 已实现功能
 
