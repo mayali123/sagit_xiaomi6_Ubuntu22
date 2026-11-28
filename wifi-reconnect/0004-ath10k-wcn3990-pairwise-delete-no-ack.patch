@@ -1,0 +1,25 @@
+Subject: ath10k: do not await a missing WCN3990 pairwise-delete indication
+
+Based on RFC: https://lore.kernel.org/all/20260918-ath10k-del-v1-1-53cd7a7d682b@ixit.cz/
+Narrow adaptation: WCN3990 hw_rev only; keep struct layout and module ABI.
+The delete command is still sent. New-key and group-key installations keep
+the completion wait and propagate errors. Experimental until device tests pass.
+
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -321,6 +321,15 @@
+ 	if (ret)
+ 		return ret;
+ 
++	/* WCN3990 does not emit a security indication for pairwise deletion.
++	 * The removal command was still sent; new installations keep the wait.
++	 * Narrow backport of the 2026-09-18 pairwise-removal RFC, without
++	 * changing struct ath10k_hw_params or the module ABI.
++	 */
++	if (cmd == DISABLE_KEY && !(flags & WMI_KEY_GROUP) &&
++	    ar->hw_rev == ATH10K_HW_WCN3990)
++		return 0;
++
+ 	time_left = wait_for_completion_timeout(&ar->install_key_done, 3 * HZ);
+ 	if (time_left == 0)
+ 		return -ETIMEDOUT;

@@ -1,0 +1,12 @@
+[Unit]
+Description=Xiaomi Mi 6 USB RNDIS network
+After=systemd-udev-trigger.service
+Before=NetworkManager.service
+ConditionPathExists=/sys/firmware/devicetree/base/compatible
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mi6-usb-gadget
+RemainAfterExit=yes
+TimeoutStartSec=30
+[Install]
+WantedBy=multi-user.target

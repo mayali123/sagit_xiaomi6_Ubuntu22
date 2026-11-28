@@ -1,0 +1,11 @@
+{
+  "original_path": "sources/kernel-build/camera-imx386/sound/soc/qcom/msm8998.c",
+  "original_sha256": "8b9a8efa0b3493bdffb8ca7b12e0ef2bbc6f7cafcf12d758b57105e0a75ca383",
+  "kernel_unchanged": true,
+  "purpose": "WCD9335 capture MCLK, QUAT MI2S clock/format, guard non-SLIM sruntime indices",
+  "codec_original": {
+    "path": "sources/kernel-build/camera-imx386/sound/soc/codecs/wcd9335.c",
+    "sha256": "f4193e3106932429c79a806d9fe9648feec4d69ab3d843da0019858432b2ee13"
+  },
+  "codec_fix": "Mi6 uses internal microphones + independent TFA amp; no native 3.5mm MBHC; synchronize IRQ cleanup on component removal"
+}

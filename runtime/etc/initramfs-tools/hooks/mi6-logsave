@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+case "${1:-}" in
+    prereqs) exit 0 ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+logsave=$(command -v logsave) || {
+    echo 'Mi 6 initramfs: install e2fsprogs to supply logsave' >&2
+    exit 1
+}
+copy_exec "$logsave" /usr/sbin/logsave

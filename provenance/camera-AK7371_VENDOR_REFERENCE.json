@@ -1,0 +1,7 @@
+{
+  "url": "https://raw.githubusercontent.com/TheMuppets/proprietary_vendor_xiaomi_sagit/f73f45fdeaf787a17aede8f77f2608c6dacdb786/proprietary/vendor/lib/libactuator_ak7371.so",
+  "file": "libactuator_ak7371.so",
+  "sha256": "8ddc4e0d61ac63a600467b4006260320fb1a401314ec555ddc204918ae7ef5a0",
+  "bytes": 28816,
+  "analysis_only_not_public_payload": true
+}

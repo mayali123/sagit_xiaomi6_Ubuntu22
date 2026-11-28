@@ -1,0 +1,7 @@
+{
+  "module_sha256": "168d4d4519831a37e42c540101005b426fe0a3f6244fb329bda8481d39b07217",
+  "kernel_notes_sha256": "07b9c0a4cbeffb3bfd7997e6cdcdced38920eb6daeabada21ac93a0ae378eb62",
+  "reference": "checks/kernel-build-usb-host-20261107/Module.symvers",
+  "checked_imported_symbol_CRCs": 158,
+  "mismatches": []
+}

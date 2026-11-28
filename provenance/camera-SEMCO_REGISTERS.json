@@ -1,0 +1,54 @@
+{
+  "vendor_reference": {
+    "url": "https://raw.githubusercontent.com/TheMuppets/proprietary_vendor_xiaomi_sagit/f73f45fdeaf787a17aede8f77f2608c6dacdb786/proprietary/vendor/lib/libmmcamera_imx386_semco.so",
+    "sha256": "4d525db1ab6614ad7c4fc201f71dad91c8f6da5b80c66bfb297dddd37a91799c",
+    "analysis_only_not_public_payload": true
+  },
+  "address_7bit": 26,
+  "chip_id_register": 22,
+  "chip_id": 902,
+  "register_tables": {
+    "init": {
+      "offset": 57980,
+      "count": 129,
+      "width": 0,
+      "height": 0,
+      "hts": 0,
+      "vts": 0
+    },
+    "mode0": {
+      "offset": 394208,
+      "count": 130,
+      "width": 4032,
+      "height": 3016,
+      "hts": 4296,
+      "vts": 3072
+    },
+    "mode1": {
+      "offset": 418224,
+      "count": 75,
+      "width": 2016,
+      "height": 1508,
+      "hts": 2256,
+      "vts": 1692
+    },
+    "mode2": {
+      "offset": 442240,
+      "count": 75,
+      "width": 4032,
+      "height": 2256,
+      "hts": 4296,
+      "vts": 2310
+    },
+    "mode3": {
+      "offset": 466256,
+      "count": 131,
+      "width": 3840,
+      "height": 2160,
+      "hts": 4296,
+      "vts": 2306
+    }
+  },
+  "header_sha256": "84b5e17ed4ed9f4141c13e216234a60ee9d465183c5ccd4baf7c7e2e0e4cec8e",
+  "excluded": "120fps mode; not required for initial preview and photos"
+}

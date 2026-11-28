@@ -1,0 +1,74 @@
+#!/usr/bin/python3
+"""Select graphics before GDM; unknown/old kernel-module pairs use software GL."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+
+KERNEL_ID = '8c6e67a93f9696f187383f0c021f0f66193ab834'
+KERNEL_IDS = (KERNEL_ID, '3de9156284a1ca09f2cedb4b71c8e0a6d50d018f')
+MSM_ID = 'e43025180b1b577d8be19f70b4d43577d8ab0a22'
+
+
+def select_hardware(kernel_notes, module_notes):
+    return any(bytes.fromhex(k) in kernel_notes for k in KERNEL_IDS) and bytes.fromhex(MSM_ID) in module_notes
+
+
+def atomic_write(path, content):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix='.mi6-graphics-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(content.encode())
+            os.fchmod(stream.fileno(), 0o644)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def main():
+    assert os.geteuid() == 0
+    assert b'xiaomi,sagit' in Path('/sys/firmware/devicetree/base/compatible').read_bytes().split(b'\0')
+    try:
+        module = Path('/sys/module/msm/notes/.note.gnu.build-id').read_bytes()
+    except FileNotFoundError:
+        module = b''
+    hardware = select_hardware(Path('/sys/kernel/notes').read_bytes(), module)
+    mode = '0' if hardware else '1'
+    env = Path('/etc/environment').read_text()
+    keep = []
+    for line in env.splitlines():
+        if line.split('=', 1)[0].strip() in ('LIBGL_ALWAYS_SOFTWARE', 'GSK_RENDERER'):
+            continue
+        if line.startswith(('# Initial diagnostic graphics fallback', '# Selected by mi6-graphics-guard')):
+            continue
+        keep.append(line)
+    graphics = 'LIBGL_ALWAYS_SOFTWARE=' + mode + '\nGSK_RENDERER=cairo\n'
+    environment = '\n'.join(keep).strip()
+    if environment:
+        environment += '\n'
+    atomic_write('/etc/environment', environment + '# Selected by mi6-graphics-guard before GDM.\n' + graphics)
+    atomic_write('/run/mi6-graphics.env', graphics)
+    xorg = ('Section "Device"\n'
+            '    Identifier "Mi6 MSM display"\n'
+            '    Driver "modesetting"\n'
+            '    Option "AccelMethod" "' + ('glamor' if hardware else 'none') + '"\n'
+            'EndSection\n')
+    atomic_write('/etc/X11/xorg.conf.d/20-mi6-modesetting.conf', xorg)
+    report = {'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+              'monotonic_seconds': time.monotonic(), 'hardware_selected': hardware,
+              'expected_kernel_build_id': KERNEL_ID, 'accepted_kernel_build_ids': list(KERNEL_IDS), 'expected_msm_build_id': MSM_ID,
+              'module_notes_sha256': hashlib.sha256(module).hexdigest(),
+              'software_fallback': not hardware, 'gsk_renderer': 'cairo'}
+    atomic_write('/var/lib/mi6-validation/graphics-guard/latest.json', json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report))
+
+
+if __name__ == '__main__':
+    main()

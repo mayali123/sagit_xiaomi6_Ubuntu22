@@ -1,0 +1,184 @@
+--- a/sound/soc/qcom/msm8998.c
++++ b/sound/soc/qcom/msm8998.c
+@@ -175,7 +175,8 @@
+ {
+ 	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+ 	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+-	int ret = 0;
++	struct snd_soc_dai *codec_dai;
++	int ret = 0, i;
+ 
+ 	switch (cpu_dai->id) {
+ 	case QUATERNARY_TDM_RX_0:
+@@ -186,6 +187,13 @@
+ 		ret = msm8998_slim_snd_hw_params(substream, params);
+ 		break;
+ 	case QUATERNARY_MI2S_RX:
++		for_each_rtd_codec_dais(rtd, i, codec_dai) {
++			ret = snd_soc_dai_set_fmt(codec_dai,
++				SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
++				SND_SOC_DAIFMT_CBS_CFS);
++			if (ret && ret != -ENOTSUPP)
++				return ret;
++		}
+ 		break;
+ 	default:
+ 		pr_err("%s: invalid dai id 0x%x\n", __func__, cpu_dai->id);
+@@ -277,6 +285,14 @@
+ 	int ret;
+ 
+ 	switch (cpu_dai->id) {
++	case QUATERNARY_MI2S_RX:
++		ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_BP_FP |
++					  SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF);
++		if (ret)
++			return ret;
++		return snd_soc_dai_set_sysclk(cpu_dai,
++			Q6AFE_LPASS_CLK_ID_QUAD_MI2S_IBIT,
++			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 	case QUATERNARY_TDM_RX_0:
+ 	case QUATERNARY_TDM_TX_0:
+ 		if (++(data->quat_tdm_clk_count) == 1) {
+@@ -330,6 +346,10 @@
+ 	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+ 
+ 	switch (cpu_dai->id) {
++	case QUATERNARY_MI2S_RX:
++		snd_soc_dai_set_sysclk(cpu_dai, Q6AFE_LPASS_CLK_ID_QUAD_MI2S_IBIT,
++				       0, SNDRV_PCM_STREAM_PLAYBACK);
++		break;
+ 	case QUATERNARY_TDM_RX_0:
+ 	case QUATERNARY_TDM_TX_0:
+ 		if (--(data->quat_tdm_clk_count) == 0) {
+@@ -339,7 +359,6 @@
+ 		}
+ 		break;
+ 	case SLIMBUS_0_RX...SLIMBUS_6_TX:
+-	case QUATERNARY_MI2S_RX:
+ 		break;
+ 
+ 	default:
+@@ -353,9 +372,12 @@
+ 	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+ 	struct msm8998_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+-	struct sdw_stream_runtime *sruntime = data->sruntime[cpu_dai->id];
++	struct sdw_stream_runtime *sruntime;
+ 	int ret;
+ 
++	if (cpu_dai->id >= SLIM_MAX_RX_PORTS)
++		return 0;
++	sruntime = data->sruntime[cpu_dai->id];
+ 	if (!sruntime)
+ 		return 0;
+ 
+@@ -392,8 +414,11 @@
+ 	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+ 	struct msm8998_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+-	struct sdw_stream_runtime *sruntime = data->sruntime[cpu_dai->id];
+-
++	struct sdw_stream_runtime *sruntime;
++
++	if (cpu_dai->id >= SLIM_MAX_RX_PORTS)
++		return 0;
++	sruntime = data->sruntime[cpu_dai->id];
+ 	if (sruntime && data->stream_prepared[cpu_dai->id]) {
+ 		sdw_disable_stream(sruntime);
+ 		sdw_deprepare_stream(sruntime);
+@@ -435,6 +460,11 @@
+ 	SND_SOC_DAPM_MIC("Int Mic", NULL),
+ };
+ 
++/* The TX digital core also needs MCLK while only the microphone is active. */
++static const struct snd_soc_dapm_route mi6_capture_routes[] = {
++	{ "AIF1 CAP", NULL, "MCLK" },
++};
++
+ static void msm8998_add_ops(struct snd_soc_card *card)
+ {
+ 	struct snd_soc_dai_link *link;
+@@ -466,6 +496,10 @@
+ 		return -ENOMEM;
+ 
+ 	card->driver_name = DRIVER_NAME;
++	if (of_machine_is_compatible("xiaomi,sagit")) {
++		card->dapm_routes = mi6_capture_routes;
++		card->num_dapm_routes = ARRAY_SIZE(mi6_capture_routes);
++	}
+ 	card->dapm_widgets = msm8998_snd_widgets;
+ 	card->num_dapm_widgets = ARRAY_SIZE(msm8998_snd_widgets);
+ 	card->dev = dev;
+--- a/sound/soc/codecs/wcd9335.c
++++ b/sound/soc/codecs/wcd9335.c
+@@ -4271,11 +4271,19 @@
+ 	},
+ };
+ 
++static bool mi6_no_analog_jack(struct wcd9335_codec *wcd)
++{
++	return of_machine_is_compatible("xiaomi,sagit") ||
++		of_property_read_bool(wcd->dev->of_node, "qcom,disable-mbhc");
++}
++
+ static int wcd9335_setup_irqs(struct wcd9335_codec *wcd)
+ {
+ 	int irq, ret, i;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(wcd9335_irqs); i++) {
++		if (mi6_no_analog_jack(wcd) && wcd9335_irqs[i].irq != WCD9335_IRQ_SLIMBUS)
++			continue;
+ 		irq = regmap_irq_get_virq(wcd->irq_data, wcd9335_irqs[i].irq);
+ 		if (irq < 0) {
+ 			dev_err(wcd->dev, "Failed to get %s\n",
+@@ -4305,12 +4313,19 @@
+ 
+ static void wcd9335_teardown_irqs(struct wcd9335_codec *wcd)
+ {
+-	int i;
++	int i, irq;
+ 
+ 	/* disable interrupts on all slave ports */
+ 	for (i = 0; i < WCD9335_SLIM_NUM_PORT_REG; i++)
+ 		regmap_write(wcd->if_regmap, WCD9335_SLIM_PGD_PORT_INT_EN0 + i,
+ 			     0x00);
++	for (i = 0; i < ARRAY_SIZE(wcd9335_irqs); i++) {
++		if (mi6_no_analog_jack(wcd) && wcd9335_irqs[i].irq != WCD9335_IRQ_SLIMBUS)
++			continue;
++		irq = regmap_irq_get_virq(wcd->irq_data, wcd9335_irqs[i].irq);
++		if (irq > 0)
++			devm_free_irq(wcd->dev, irq, wcd);
++	}
+ }
+ 
+ static void wcd9335_cdc_sido_ccl_enable(struct wcd9335_codec *wcd,
+@@ -5076,7 +5091,8 @@
+ 					wcd9335_codec_reg_init[i].val);
+ 
+ 	wcd9335_enable_efuse_sensing(component);
+-	wcd9335_mbhc_initialise(wcd);
++	if (!mi6_no_analog_jack(wcd))
++		wcd9335_mbhc_initialise(wcd);
+ }
+ 
+ static int wcd9335_codec_probe(struct snd_soc_component *component)
+@@ -5115,8 +5131,9 @@
+ {
+ 	struct wcd9335_codec *wcd = dev_get_drvdata(comp->dev);
+ 
++	wcd->jack = NULL;
++	wcd9335_teardown_irqs(wcd);
+ 	wcd_clsh_ctrl_free(wcd->clsh_ctrl);
+-	wcd9335_teardown_irqs(wcd);
+ }
+ 
+ static int wcd9335_codec_set_sysclk(struct snd_soc_component *comp,
+@@ -5146,6 +5163,8 @@
+ {
+ 	struct wcd9335_codec *wcd = dev_get_drvdata(comp->dev);
+ 
++	if (mi6_no_analog_jack(wcd))
++		return -ENOTSUPP;
+ 	wcd->jack = jack;
+ 
+ 	return 0;

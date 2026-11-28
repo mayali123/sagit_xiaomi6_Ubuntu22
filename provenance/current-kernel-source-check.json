@@ -1,0 +1,15 @@
+{
+  "kernel_build_id": "8c6e67a93f9696f187383f0c021f0f66193ab834",
+  "baseline_entire_tree_compared": true,
+  "only_core_source_override": "drivers/usb/dwc3/drd.c",
+  "override_sha256": "3802ad286ba9e562eeedb8a6d8c503bcd8726100cf1d35a14aa104890f7a660f",
+  "kernel_config_sha256": "21415a50dead696c80c232b96c7adcaeedb53541bfbf7f75b6e342c787d849b3",
+  "module_symvers_sha256": "6ae394f66ad3e1c56e0325f3dbb3f29583347a4ad9d581a0b844608d3b93ede9",
+  "shipped_module_count": 282,
+  "production_ipa_is_additional_exact_abi_overlay": true,
+  "core_msm_build_id": "e43025180b1b577d8be19f70b4d43577d8ab0a22",
+  "final_device_tree_source": "platform/final-device-tree.dts",
+  "source_correspondence_checked": true,
+  "fresh_full_rebuild_not_performed_for_release": true,
+  "bit_for_bit_reproducible_build_claimed": false
+}

@@ -1,0 +1,3 @@
+MODULES=list
+COMPRESS=gzip
+FSTYPE=ext4

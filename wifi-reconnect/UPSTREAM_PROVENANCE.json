@@ -1,0 +1,45 @@
+{
+  "base_kernel_release": "6.0.0-mi6-suspend1 #30",
+  "kernel_notes_sha256": "07b9c0a4cbeffb3bfd7997e6cdcdced38920eb6daeabada21ac93a0ae378eb62",
+  "patches": [
+    {
+      "file": "0009-ath10k-recover-on-rx-failure.patch",
+      "upstream_commit": "f78210dd4bea09090b828adc2733cad4b9916306",
+      "author": "Manikanta Pubbisetty",
+      "url": "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f78210dd4bea09090b828adc2733cad4b9916306"
+    },
+    {
+      "file": "0010-ath10k-persist-split-amsdu.patch",
+      "version": "posted v4, 2026-10-20; merge status not asserted",
+      "author": "David Heidelberg, based on Richard Acayan",
+      "url": "https://patchew.org/linux/20261020-ath10k-a-msdu-v4-1-670b69d39059@ixit.cz/"
+    },
+    {
+      "file": "0011-ath10k-readonly-split-rx-counters.patch",
+      "author": "local observation counters"
+    },
+    {
+      "file": "0012-ath10k-wcn3990-pmf-peer-flag.patch",
+      "author": "Shunsuke Nagashima",
+      "url": "https://lkml.rescloud.iu.edu/hypermail/linux/kernel/2610.1/19751.html",
+      "version": "posted ath-next series, 2026-10-16; merge status not asserted"
+    },
+    {
+      "file": "0013-ath10k-skip-pending-station-down.patch",
+      "sha256": "eda40f89fb047c8da44ead342a97bd6195752c592a6b51fd4ad66d57aa9acb48",
+      "upstream": "https://lore-kernel.gnuweeb.org/linux-wireless/20261016-ath10k-series-v1-send-v1-2-c847697b3558@nagashi.ma/"
+    },
+    {
+      "file": "0014-ath10k-down-never-up-station.patch",
+      "sha256": "cce1f33d3d6984968f3e151341c5e6ecd9837ec69af53b290056b3fdbd9729b9",
+      "upstream": "https://lore-kernel.gnuweeb.org/linux-wireless/20261016-ath10k-series-v1-send-v1-3-c847697b3558@nagashi.ma/"
+    }
+  ],
+  "build_script": "checks/mi6-network-ui-20261121/build-reconnect-driver.py",
+  "prepare_script": "checks/ubuntu22/wifi-fix-20261114/prepare_pmf_candidate.py",
+  "full_candidate_source": "work/ath10k-reconnect-20261121/source",
+  "accepted_kernel_build": "checks/kernel-build-usb-host-20261107",
+  "modules_must_be_installed_as_pair": true,
+  "existing_boot_and_graphics_driver_unchanged": true,
+  "runtime_scope": "Compiled, ABI checked, source replay exact; not yet loaded"
+}

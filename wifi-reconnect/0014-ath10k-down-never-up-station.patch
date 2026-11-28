@@ -1,0 +1,54 @@
+Subject: wifi: ath10k: bring down a station vdev that never came up (6.0 backport)
+Author: Shunsuke Nagashima
+Upstream: https://lore-kernel.gnuweeb.org/linux-wireless/20261016-ath10k-series-v1-send-v1-3-c847697b3558@nagashi.ma/
+Status: posted series; merged status not asserted
+
+--- a/drivers/net/wireless/ath/ath10k/core.h
++++ b/drivers/net/wireless/ath/ath10k/core.h
+@@ -601,6 +601,8 @@
+ 	union {
+ 		struct {
+ 			u32 uapsd;
++			/* vdev was brought up since it was last started */
++			bool was_up;
+ 		} sta;
+ 		struct {
+ 			/* 512 stations */
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3148,6 +3148,7 @@
+ 	}
+ 
+ 	arvif->is_up = true;
++	arvif->u.sta.was_up = true;
+ 
+ 	ath10k_mac_set_sar_power(ar);
+ 
+@@ -8957,6 +8958,8 @@
+ 	}
+ 
+ 	arvif->is_started = true;
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA)
++		arvif->u.sta.was_up = false;
+ 
+ 	ret = ath10k_mac_vif_setup_ps(arvif);
+ 	if (ret) {
+@@ -9040,6 +9043,18 @@
+ 	if (ret)
+ 		ath10k_warn(ar, "failed to stop vdev %i: %d\n",
+ 			    arvif->vdev_id, ret);
++
++	/* Failed attempts never reach bss_disassoc(). DOWN must follow peer
++	 * deletion and STOP; an earlier DOWN can assert WCN3990 firmware.
++	 */
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA && !arvif->u.sta.was_up) {
++		ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i down (never up)\n",
++			   arvif->vdev_id);
++		ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);
++		if (ret)
++			ath10k_warn(ar, "failed to down vdev %i after stop: %d\n",
++				    arvif->vdev_id, ret);
++	}
+ 
+ 	arvif->is_started = false;
+ 

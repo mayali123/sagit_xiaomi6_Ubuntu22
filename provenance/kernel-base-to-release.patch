@@ -1,0 +1,1434 @@
+--- a/drivers/clk/qcom/gcc-msm8998.c
++++ b/drivers/clk/qcom/gcc-msm8998.c
+@@ -2950,7 +2950,8 @@
+ 	.pd = {
+ 		.name = "usb_30_gdsc",
+ 	},
+-	.pwrsts = PWRSTS_OFF_ON,
++	/* TODO: Change to OFF_ON when USB drivers get proper suspend support */
++	.pwrsts = PWRSTS_RET_ON,
+ 	.flags = VOTABLE,
+ };
+ 
+--- a/drivers/clk/qcom/gdsc.c
++++ b/drivers/clk/qcom/gdsc.c
+@@ -367,6 +367,16 @@
+ 
+ 	if (sc->pwrsts & PWRSTS_OFF)
+ 		gdsc_clear_mem_on(sc);
++
++	/*
++	 * If the GDSC supports only a Retention state, apart from ON,
++	 * leave it in ON state.
++	 * There is no SW control to transition the GDSC into
++	 * Retention state. This happens in HW when the parent
++	 * domain goes down to a Low power state
++	 */
++	if (sc->pwrsts == PWRSTS_RET_ON)
++		return 0;
+ 
+ 	ret = gdsc_toggle_logic(sc, GDSC_OFF);
+ 	if (ret)
+--- a/drivers/clk/qcom/gdsc.h
++++ b/drivers/clk/qcom/gdsc.h
+@@ -49,6 +49,11 @@
+ 	const u8			pwrsts;
+ /* Powerdomain allowable state bitfields */
+ #define PWRSTS_OFF		BIT(0)
++/*
++ * There is no SW control to transition a GDSC into
++ * PWRSTS_RET. This happens in HW when the parent
++ * domain goes down to a low power state
++ */
+ #define PWRSTS_RET		BIT(1)
+ #define PWRSTS_ON		BIT(2)
+ #define PWRSTS_OFF_ON		(PWRSTS_OFF | PWRSTS_ON)
+--- a/drivers/gpu/drm/msm/dsi/dsi_manager.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_manager.c
+@@ -415,7 +415,8 @@
+ 	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
+ 		return;
+ 
+-	if (!dsi_mgr_power_on_early(bridge))
++	/* Direct panels prepare here; modeset must not power up an inactive link. */
++	if (panel || !dsi_mgr_power_on_early(bridge))
+ 		dsi_mgr_bridge_power_on(bridge);
+ 
+ 	/* Always call panel functions once, because even for dual panels,
+@@ -599,7 +600,7 @@
+ 	if (is_bonded_dsi && other_dsi)
+ 		msm_dsi_host_set_display_mode(other_dsi->host, adjusted_mode);
+ 
+-	if (dsi_mgr_power_on_early(bridge))
++	if (!msm_dsi->panel && dsi_mgr_power_on_early(bridge))
+ 		dsi_mgr_bridge_power_on(bridge);
+ }
+ 
+--- a/drivers/power/supply/qcom_pmi8998_charger.c
++++ b/drivers/power/supply/qcom_pmi8998_charger.c
+@@ -971,11 +971,15 @@
+ 	return 0;
+ }
+ 
+-static void smb2_hvdcp_return_5v(struct smb2_chip *chip)
+-{
+-	regmap_update_bits(chip->regmap, chip->base + USBIN_OPTIONS_1_CFG,
+-			   HVDCP_AUTONOMOUS_MODE_EN_CFG_BIT, 0);
+-	regmap_write(chip->regmap, chip->base + CMD_HVDCP_2, FORCE_5V_BIT);
++static int smb2_hvdcp_return_5v(struct smb2_chip *chip)
++{
++	int rc, force_rc;
++
++	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_OPTIONS_1_CFG,
++				HVDCP_AUTONOMOUS_MODE_EN_CFG_BIT, 0);
++	/* Still attempt5V if clearing autonomous control failed. */
++	force_rc = regmap_write(chip->regmap, chip->base + CMD_HVDCP_2, FORCE_5V_BIT);
++	return rc < 0 ? rc : force_rc;
+ }
+ 
+ static int smb2_enable_hvdcp(struct smb2_chip *chip)
+@@ -1280,17 +1284,45 @@
+ static int smb2_suspend(struct device *dev)
+ {
+ 	struct smb2_chip *chip = dev_get_drvdata(dev);
++	int rc, online, uv, retry;
+ 
+ 	if (chip->hvdcp_enabled) {
+ 		cancel_delayed_work_sync(&chip->qc_guard_work);
+-		smb2_hvdcp_return_5v(chip);
+ 		chip->qc9_requested = false;
++		rc = smb2_hvdcp_return_5v(chip);
++		if (rc < 0)
++			goto abort_suspend;
++
++		/* Do not stop software observation while a QC source is at9V. */
++		for (retry = 0; retry < 20; retry++) {
++			rc = smb2_get_prop_usb_online(chip, &online);
++			if (rc < 0)
++				goto abort_suspend;
++			if (!online)
++				break;
++			rc = iio_read_channel_processed(chip->usb_in_v_chan, &uv);
++			if (rc < 0)
++				goto abort_suspend;
++			if (uv >= 4000000 && uv <= 5500000)
++				break;
++			msleep(100);
++		}
++		if (retry == 20) {
++			rc = -ETIMEDOUT;
++			goto abort_suspend;
++		}
+ 	}
+ 
+ 	if (device_may_wakeup(dev))
+ 		chip->wakeup_enabled = !enable_irq_wake(chip->cable_irq);
+ 
+ 	return 0;
++
++abort_suspend:
++	chip->qc_blocked = true;
++	mod_delayed_work(system_wq, &chip->qc_guard_work, msecs_to_jiffies(1000));
++	dev_err(dev, "Cannot confirm5V before suspend (%d); keeping guard active\n", rc);
++	return rc;
+ }
+ 
+ static int smb2_resume(struct device *dev)
+--- a/drivers/gpu/drm/msm/adreno/a5xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a5xx_gpu.c
+@@ -65,6 +65,8 @@
+ 
+ static void a5xx_submit_in_rb(struct msm_gpu *gpu, struct msm_gem_submit *submit)
+ {
++	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
++	struct a5xx_gpu *a5xx_gpu = to_a5xx_gpu(adreno_gpu);
+ 	struct msm_ringbuffer *ring = submit->ring;
+ 	struct msm_gem_object *obj;
+ 	uint32_t *ptr, dwords;
+@@ -109,6 +111,7 @@
+ 		}
+ 	}
+ 
++	a5xx_gpu->last_seqno[ring->id] = submit->seqno;
+ 	a5xx_flush(gpu, ring, true);
+ 	a5xx_preempt_trigger(gpu);
+ 
+@@ -128,8 +131,7 @@
+ 	u32 asid;
+ 	u64 memptr = rbmemptr(ring, ttbr0);
+ 
+-	if (ctx == a5xx_gpu->cur_ctx)
+-		return;
++	/* Refresh TTBR0 on every submit, including reused context addresses. */
+ 
+ 	if (msm_iommu_pagetable_params(ctx->aspace->mmu, &ttbr, &asid))
+ 		return;
+@@ -176,31 +178,35 @@
+ 		return;
+ 	}
+ 
+-	OUT_PKT7(ring, CP_PREEMPT_ENABLE_GLOBAL, 1);
+-	OUT_RING(ring, 0x02);
+-
+-	/* Turn off protected mode to write to special registers */
+-	OUT_PKT7(ring, CP_SET_PROTECTED_MODE, 1);
+-	OUT_RING(ring, 0);
+-
+-	/* Set the save preemption record for the ring/command */
+-	OUT_PKT4(ring, REG_A5XX_CP_CONTEXT_SWITCH_SAVE_ADDR_LO, 2);
+-	OUT_RING(ring, lower_32_bits(a5xx_gpu->preempt_iova[submit->ring->id]));
+-	OUT_RING(ring, upper_32_bits(a5xx_gpu->preempt_iova[submit->ring->id]));
+-
+-	/* Turn back on protected mode */
+-	OUT_PKT7(ring, CP_SET_PROTECTED_MODE, 1);
+-	OUT_RING(ring, 1);
+-
+-	/* Enable local preemption for finegrain preemption */
+-	//OUT_PKT7(ring, CP_PREEMPT_ENABLE_GLOBAL, 1);
+-	//OUT_RING(ring, 0x02);
+-	OUT_PKT7(ring, CP_PREEMPT_ENABLE_LOCAL, 1);
+-	OUT_RING(ring, 0x01);
+-
+-	/* Allow CP_CONTEXT_SWITCH_YIELD packets in the IB2 */
+-	OUT_PKT7(ring, CP_YIELD_ENABLE, 1);
+-	OUT_RING(ring, 0x02);
++	if (gpu->nr_rings > 1) {
++		OUT_PKT7(ring, CP_PREEMPT_ENABLE_GLOBAL, 1);
++		OUT_RING(ring, 0x02);
++
++		/* Turn off protected mode to write to special registers */
++		OUT_PKT7(ring, CP_SET_PROTECTED_MODE, 1);
++		OUT_RING(ring, 0);
++
++		/* Set the save preemption record for the ring/command */
++		OUT_PKT4(ring, REG_A5XX_CP_CONTEXT_SWITCH_SAVE_ADDR_LO, 2);
++		OUT_RING(ring, lower_32_bits(a5xx_gpu->preempt_iova[submit->ring->id]));
++		OUT_RING(ring, upper_32_bits(a5xx_gpu->preempt_iova[submit->ring->id]));
++
++		/* Turn back on protected mode */
++		OUT_PKT7(ring, CP_SET_PROTECTED_MODE, 1);
++		OUT_RING(ring, 1);
++
++		/*
++		 * Disable local preemption by default because it requires
++		 * user-space to be aware of it and provide additional handling
++		 * to restore rendering state or do various flushes on switch.
++		 */
++		OUT_PKT7(ring, CP_PREEMPT_ENABLE_LOCAL, 1);
++		OUT_RING(ring, 0x0);
++
++		/* Allow CP_CONTEXT_SWITCH_YIELD packets in the IB2 */
++		OUT_PKT7(ring, CP_YIELD_ENABLE, 1);
++		OUT_RING(ring, 0x02);
++	}
+ 
+ 	a5xx_set_pagetable(a5xx_gpu, ring, submit->queue->ctx);
+ 
+@@ -252,6 +258,7 @@
+ 	/* Write the fence to the scratch register */
+ 	OUT_PKT4(ring, REG_A5XX_CP_SCRATCH_REG(2), 1);
+ 	OUT_RING(ring, submit->seqno);
++	a5xx_gpu->last_seqno[ring->id] = submit->seqno;
+ 
+ 	/*
+ 	 * Execute a CACHE_FLUSH_TS event. This will ensure that the
+@@ -264,22 +271,26 @@
+ 	OUT_RING(ring, upper_32_bits(rbmemptr(ring, fence)));
+ 	OUT_RING(ring, submit->seqno);
+ 
+-	/* Yield the floor on command completion */
+-	OUT_PKT7(ring, CP_CONTEXT_SWITCH_YIELD, 4);
+-	/*
+-	 * If dword[2:1] are non zero, they specify an address for the CP to
+-	 * write the value of dword[3] to on preemption complete. Write 0 to
+-	 * skip the write
+-	 */
+-	OUT_RING(ring, 0x00);
+-	OUT_RING(ring, 0x00);
+-	/* Data value - not used if the address above is 0 */
+-	OUT_RING(ring, 0x01);
+-	/* Set bit 0 to trigger an interrupt on preempt complete */
+-	OUT_RING(ring, 0x01);
+-
+-	/* A WHERE_AM_I packet is not needed after a YIELD */
+-	a5xx_flush(gpu, ring, false);
++	if (gpu->nr_rings > 1) {
++		/* Yield the floor on command completion */
++		OUT_PKT7(ring, CP_CONTEXT_SWITCH_YIELD, 4);
++		/*
++		 * If dword[2:1] are non zero, they specify an address for the CP to
++		 * write the value of dword[3] to on preemption complete. Write 0 to
++		 * skip the write
++		 */
++		OUT_RING(ring, 0x00);
++		OUT_RING(ring, 0x00);
++		/* Data value - not used if the address above is 0 */
++		OUT_RING(ring, 0x01);
++		/* Set bit 0 to trigger an interrupt on preempt complete */
++		OUT_RING(ring, 0x01);
++
++		/* A WHERE_AM_I packet is not needed after a YIELD */
++		a5xx_flush(gpu, ring, false);
++	} else {
++		a5xx_flush(gpu, ring, true);
++	}
+ 
+ 	/* Check to see if we need to start preemption */
+ 	a5xx_preempt_trigger(gpu);
+@@ -1832,7 +1843,12 @@
+ 
+ 	check_speed_bin(&pdev->dev);
+ 
+-	ret = adreno_gpu_init(dev, pdev, adreno_gpu, &funcs, 4);
++	/* This downstream A540 split-pagetable path cannot restore multiple
++	 * hardware rings correctly. Keep private pagetables and software
++	 * priorities, and expose only the hardware ring that completes work.
++	 */
++	ret = adreno_gpu_init(dev, pdev, adreno_gpu, &funcs,
++		of_device_is_compatible(pdev->dev.of_node, "qcom,adreno-540.1") ? 1 : 4);
+ 	if (ret) {
+ 		a5xx_destroy(&(a5xx_gpu->base.base));
+ 		return ERR_PTR(ret);
+--- a/drivers/gpu/drm/msm/adreno/a5xx_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/a5xx_gpu.h
+@@ -35,8 +35,10 @@
+ 	struct drm_gem_object *preempt_counters_bo[MSM_GPU_MAX_RINGS];
+ 	struct a5xx_preempt_record *preempt[MSM_GPU_MAX_RINGS];
+ 	uint64_t preempt_iova[MSM_GPU_MAX_RINGS];
++	uint32_t last_seqno[MSM_GPU_MAX_RINGS];
+ 
+ 	atomic_t preempt_state;
++	spinlock_t preempt_start_lock;
+ 	struct timer_list preempt_timer;
+ 
+ 	struct drm_gem_object *shadow_bo;
+--- a/drivers/gpu/drm/msm/adreno/a5xx_preempt.c
++++ b/drivers/gpu/drm/msm/adreno/a5xx_preempt.c
+@@ -55,6 +55,8 @@
+ /* Return the highest priority ringbuffer with something in it */
+ static struct msm_ringbuffer *get_next_ring(struct msm_gpu *gpu)
+ {
++	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
++	struct a5xx_gpu *a5xx_gpu = to_a5xx_gpu(adreno_gpu);
+ 	unsigned long flags;
+ 	int i;
+ 
+@@ -63,7 +65,9 @@
+ 		struct msm_ringbuffer *ring = gpu->rb[i];
+ 
+ 		spin_lock_irqsave(&ring->preempt_lock, flags);
+-		empty = (get_wptr(ring) == ring->memptrs->rptr);
++		empty = (get_wptr(ring) == gpu->funcs->get_rptr(gpu, ring));
++		if (!empty && ring == a5xx_gpu->cur_ring)
++			empty = ring->memptrs->fence == a5xx_gpu->last_seqno[i];
+ 		spin_unlock_irqrestore(&ring->preempt_lock, flags);
+ 
+ 		if (!empty)
+@@ -98,11 +102,18 @@
+ 		return;
+ 
+ 	/*
++	 * Serialize preemption start to ensure that we always make
++	 * decision on latest state. Otherwise we can get stuck in
++	 * lower priority or empty ring.
++	 */
++	spin_lock_irqsave(&a5xx_gpu->preempt_start_lock, flags);
++
++	/*
+ 	 * Try to start preemption by moving from NONE to START. If
+ 	 * unsuccessful, a preemption is already in flight
+ 	 */
+ 	if (!try_preempt_state(a5xx_gpu, PREEMPT_NONE, PREEMPT_START))
+-		return;
++		goto out;
+ 
+ 	/* Get the next ring to preempt to */
+ 	ring = get_next_ring(gpu);
+@@ -127,8 +138,10 @@
+ 		set_preempt_state(a5xx_gpu, PREEMPT_ABORT);
+ 		update_wptr(gpu, a5xx_gpu->cur_ring);
+ 		set_preempt_state(a5xx_gpu, PREEMPT_NONE);
+-		return;
+-	}
++		goto out;
++	}
++
++	spin_unlock_irqrestore(&a5xx_gpu->preempt_start_lock, flags);
+ 
+ 	/* Make sure the wptr doesn't update while we're in motion */
+ 	spin_lock_irqsave(&ring->preempt_lock, flags);
+@@ -153,6 +166,10 @@
+ 
+ 	/* And actually start the preemption */
+ 	gpu_write(gpu, REG_A5XX_CP_CONTEXT_SWITCH_CNTL, 1);
++	return;
++
++out:
++	spin_unlock_irqrestore(&a5xx_gpu->preempt_start_lock, flags);
+ }
+ 
+ void a5xx_preempt_irq(struct msm_gpu *gpu)
+@@ -189,6 +206,12 @@
+ 	update_wptr(gpu, a5xx_gpu->cur_ring);
+ 
+ 	set_preempt_state(a5xx_gpu, PREEMPT_NONE);
++
++	/*
++	 * Try to trigger preemption again in case there was a submit or
++	 * retire during ring switch
++	 */
++	a5xx_preempt_trigger(gpu);
+ }
+ 
+ void a5xx_preempt_hw_init(struct msm_gpu *gpu)
+@@ -205,6 +228,8 @@
+ 		return;
+ 
+ 	for (i = 0; i < gpu->nr_rings; i++) {
++		a5xx_gpu->preempt[i]->data = 0;
++		a5xx_gpu->preempt[i]->info = 0;
+ 		a5xx_gpu->preempt[i]->wptr = 0;
+ 		a5xx_gpu->preempt[i]->rptr = 0;
+ 		a5xx_gpu->preempt[i]->rbase = gpu->rb[i]->iova;
+@@ -300,5 +325,6 @@
+ 		}
+ 	}
+ 
++	spin_lock_init(&a5xx_gpu->preempt_start_lock);
+ 	timer_setup(&a5xx_gpu->preempt_timer, a5xx_preempt_timer, 0);
+ }
+--- a/arch/arm64/boot/dts/qcom/msm8998-xiaomi-sagit.dts
++++ b/arch/arm64/boot/dts/qcom/msm8998-xiaomi-sagit.dts
+@@ -761,8 +761,8 @@
+ 		bias-disable;
+ 	};
+ 
+-	cci1_default: cci1-default {
+-		pins = "gpio18", "gpio19";
++	cci0_default: cci0-default {
++		pins = "gpio17", "gpio18";
+ 		function = "cci_i2c";
+ 		bias-disable;
+ 		drive-strength = <2>;
+@@ -826,8 +826,8 @@
+ 	qcom,ovp-millivolt = <29600>;
+ 	qcom,current-boost-limit = <970>;
+ 	qcom,current-limit-microamp = <25000>;
+-	qcom,num-strings = <4>;
+-	qcom,enabled-strings = <0 1 2 3>;
++	qcom,num-strings = <2>;
++	qcom,enabled-strings = <0 1>;
+ };
+ 
+ &ufshc {
+@@ -879,3 +879,31 @@
+ 	vdd-1.3-rfa-supply = <&vreg_l17a_1p3>;
+ 	vdd-3.3-ch0-supply = <&vreg_l25a_3p3>;
+ };
++
++/ {
++    mi6_battery: battery {
++        compatible = "simple-battery";
++        device-chemistry = "lithium-ion";
++        voltage-max-design-microvolt = <4400000>;
++        constant-charge-voltage-max-microvolt = <4400000>;
++        constant-charge-current-max-microamp = <3200000>;
++        charge-full-design-microamp-hours = <3350000>;
++    };
++};
++
++&pmi8998_charger {
++    status = "okay";
++    monitored-battery = <&mi6_battery>;
++};
++
++&pmi8998_fg {
++    reg = <0x4000 0x1000>;
++    interrupts = <0x2 0x40 0x3 1>, <0x2 0x13 0x4 3>;
++    interrupt-names = "soc-delta", "usb-plugin";
++};
++
++&pmi8998_rradc {
++    status = "okay";
++};
++
++#include "msm8998-xiaomi-sagit-imx386.dtsi"
+--- a/fs/ext4/ioctl.c
++++ b/fs/ext4/ioctl.c
+@@ -145,9 +145,8 @@
+ 	if (ext4_has_metadata_csum(sb) &&
+ 	    es->s_checksum != ext4_superblock_csum(sb, es)) {
+ 		ext4_msg(sb, KERN_ERR, "Invalid checksum for backup "
+-		"superblock %llu\n", sb_block);
++		"superblock %llu", sb_block);
+ 		unlock_buffer(bh);
+-		err = -EFSBADCRC;
+ 		goto out_bh;
+ 	}
+ 	func(es, arg);
+--- a/fs/ext4/resize.c
++++ b/fs/ext4/resize.c
+@@ -1110,6 +1110,16 @@
+ 	return err;
+ }
+ 
++static inline void ext4_set_block_group_nr(struct super_block *sb, char *data,
++					   ext4_group_t group)
++{
++	struct ext4_super_block *es = (struct ext4_super_block *) data;
++
++	es->s_block_group_nr = cpu_to_le16(group);
++	if (ext4_has_metadata_csum(sb))
++		es->s_checksum = ext4_superblock_csum(sb, es);
++}
++
+ /*
+  * Update the backup copies of the ext4 metadata.  These don't need to be part
+  * of the main resize transaction, because e2fsck will re-write them if there
+@@ -1158,6 +1168,8 @@
+ 	while (group < sbi->s_groups_count) {
+ 		struct buffer_head *bh;
+ 		ext4_fsblk_t backup_block;
++		int has_super = ext4_bg_has_super(sb, group);
++		ext4_fsblk_t first_block = ext4_group_first_block_no(sb, group);
+ 
+ 		/* Out of journal space, and can't get more - abort - so sad */
+ 		err = ext4_resize_ensure_credits_batch(handle, 1);
+@@ -1167,8 +1179,7 @@
+ 		if (meta_bg == 0)
+ 			backup_block = ((ext4_fsblk_t)group) * bpg + blk_off;
+ 		else
+-			backup_block = (ext4_group_first_block_no(sb, group) +
+-					ext4_bg_has_super(sb, group));
++			backup_block = first_block + has_super;
+ 
+ 		bh = sb_getblk(sb, backup_block);
+ 		if (unlikely(!bh)) {
+@@ -1186,6 +1197,8 @@
+ 		memcpy(bh->b_data, data, size);
+ 		if (rest)
+ 			memset(bh->b_data + size, 0, rest);
++		if (has_super && (backup_block == first_block))
++			ext4_set_block_group_nr(sb, bh->b_data, group);
+ 		set_buffer_uptodate(bh);
+ 		unlock_buffer(bh);
+ 		err = ext4_handle_dirty_metadata(handle, NULL, bh);
+@@ -1471,8 +1484,6 @@
+ 	 * active. */
+ 	ext4_r_blocks_count_set(es, ext4_r_blocks_count(es) +
+ 				reserved_blocks);
+-	ext4_superblock_csum_set(sb);
+-	unlock_buffer(sbi->s_sbh);
+ 
+ 	/* Update the free space counts */
+ 	percpu_counter_add(&sbi->s_freeclusters_counter,
+@@ -1508,6 +1519,8 @@
+ 		ext4_calculate_overhead(sb);
+ 	es->s_overhead_clusters = cpu_to_le32(sbi->s_overhead);
+ 
++	ext4_superblock_csum_set(sb);
++	unlock_buffer(sbi->s_sbh);
+ 	if (test_opt(sb, DEBUG))
+ 		printk(KERN_DEBUG "EXT4-fs: added group %u:"
+ 		       "%llu blocks(%llu free %llu reserved)\n", flex_gd->count,
+@@ -1826,7 +1839,6 @@
+ 	ext4_grpblk_t last;
+ 	ext4_grpblk_t add;
+ 	struct buffer_head *bh;
+-	int err;
+ 	ext4_group_t group;
+ 
+ 	o_blocks_count = ext4_blocks_count(es);
+@@ -1881,8 +1893,7 @@
+ 	}
+ 	brelse(bh);
+ 
+-	err = ext4_group_extend_no_check(sb, o_blocks_count, add);
+-	return err;
++	return ext4_group_extend_no_check(sb, o_blocks_count, add);
+ } /* ext4_group_extend */
+ 
+ 
+--- a/arch/arm64/boot/dts/qcom/msm8998.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998.dtsi
+@@ -76,47 +76,47 @@
+ 		};
+ 
+ 		adsp_mem: memory@8b200000 {
+-			reg = <0x0 0x8b200000 0x0 0x1a00000>;
++			reg = <0x0 0x8b200000 0x0 0x1e00000>;
+ 			no-map;
+ 		};
+ 
+-		mpss_mem: memory@8cc00000 {
+-			reg = <0x0 0x8cc00000 0x0 0x7000000>;
++		mpss_mem: memory@8d000000 {
++			reg = <0x0 0x8d000000 0x0 0x7000000>;
+ 			no-map;
+ 		};
+ 
+-		venus_mem: memory@93c00000 {
+-			reg = <0x0 0x93c00000 0x0 0x500000>;
++		venus_mem: memory@94000000 {
++			reg = <0x0 0x94000000 0x0 0x500000>;
+ 			no-map;
+ 		};
+ 
+-		mba_mem: memory@94100000 {
+-			reg = <0x0 0x94100000 0x0 0x200000>;
++		mba_mem: memory@94500000 {
++			reg = <0x0 0x94500000 0x0 0x200000>;
+ 			no-map;
+ 		};
+ 
+-		slpi_mem: memory@94300000 {
+-			reg = <0x0 0x94300000 0x0 0xf00000>;
++		slpi_mem: memory@94700000 {
++			reg = <0x0 0x94700000 0x0 0xf00000>;
+ 			no-map;
+ 		};
+ 
+-		ipa_fw_mem: memory@95200000 {
+-			reg = <0x0 0x95200000 0x0 0x10000>;
++		ipa_fw_mem: memory@95600000 {
++			reg = <0x0 0x95600000 0x0 0x10000>;
+ 			no-map;
+ 		};
+ 
+-		ipa_gsi_mem: memory@95210000 {
+-			reg = <0x0 0x95210000 0x0 0x5000>;
++		ipa_gsi_mem: memory@95610000 {
++			reg = <0x0 0x95610000 0x0 0x5000>;
+ 			no-map;
+ 		};
+ 
+-		gpu_mem: memory@95600000 {
+-			reg = <0x0 0x95600000 0x0 0x100000>;
++		gpu_mem: memory@95615000 {
++			reg = <0x0 0x95615000 0x0 0x100000>;
+ 			no-map;
+ 		};
+ 
+-		wlan_msa_mem: memory@95700000 {
+-			reg = <0x0 0x95700000 0x0 0x100000>;
++		wlan_msa_mem: memory@95715000 {
++			reg = <0x0 0x95715000 0x0 0x100000>;
+ 			no-map;
+ 		};
+ 	};
+--- a/arch/arm64/boot/dts/qcom/msm8998-xiaomi-sagit-imx386.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-xiaomi-sagit-imx386.dtsi
+@@ -0,0 +1,285 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Experimental rear IMX386 only. Power/GPIO data: Xiaomi sagit-p-oss. */
++/ {
++    mi6_camera_vaf: regulator-camera-vaf {
++        compatible = "regulator-fixed";
++        regulator-name = "camera-vaf";
++        regulator-min-microvolt = <2800000>;
++        regulator-max-microvolt = <2800000>;
++        gpio = <&tlmm 29 GPIO_ACTIVE_HIGH>;
++        enable-active-high;
++        startup-delay-us = <4000>;
++    };
++    mi6_camera_avdd: regulator-camera-avdd {
++        compatible = "regulator-fixed";
++        regulator-name = "camera-avdd";
++        regulator-min-microvolt = <2800000>;
++        regulator-max-microvolt = <2800000>;
++        gpio = <&tlmm 80 GPIO_ACTIVE_HIGH>;
++        enable-active-high;
++        startup-delay-us = <4000>;
++    };
++    mi6_camera_dvdd: regulator-camera-dvdd {
++        compatible = "regulator-fixed";
++        regulator-name = "camera-dvdd";
++        pinctrl-names = "default";
++        pinctrl-0 = <&mi6_camera_dvdd_gpio>;
++        regulator-min-microvolt = <1100000>;
++        regulator-max-microvolt = <1100000>;
++        gpio = <&pm8998_gpio 20 GPIO_ACTIVE_HIGH>;
++        enable-active-high;
++        startup-delay-us = <4000>;
++    };
++};
++&soc {
++		camss: camss@ca00000 {
++			compatible = "qcom,msm8998-camss";
++			reg = <0x0ca00020 0x10>,
++			      <0x0ca30000 0x400>,
++			      <0x0ca30400 0x400>,
++			      <0x0ca30800 0x400>,
++			      <0x0ca30c00 0x400>,
++			      <0x0ca34000 0x1000>,
++			      <0x0ca00030 0x4>,
++			      <0x0ca35000 0x1000>,
++			      <0x0ca00038 0x4>,
++			      <0x0ca36000 0x1000>,
++			      <0x0ca00040 0x4>,
++			      <0x0ca31000 0xc00>,
++			      <0x0ca10000 0x4000>,
++			      <0x0ca14000 0x4000>;
++			reg-names = "csi_clk_mux",
++				    "csid0",
++				    "csid1",
++				    "csid2",
++				    "csid3",
++				    "csiphy0",
++				    "csiphy0_clk_mux",
++				    "csiphy1",
++				    "csiphy1_clk_mux",
++				    "csiphy2",
++				    "csiphy2_clk_mux",
++				    "ispif",
++				    "vfe0",
++				    "vfe1";
++			interrupts = <GIC_SPI 296 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 297 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 298 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 299 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 78 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 79 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 80 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 309 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 314 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 315 IRQ_TYPE_EDGE_RISING>;
++			interrupt-names = "csid0",
++					  "csid1",
++					  "csid2",
++					  "csid3",
++					  "csiphy0",
++					  "csiphy1",
++					  "csiphy2",
++					  "ispif",
++					  "vfe0",
++					  "vfe1";
++			clocks = <&mmcc CAMSS_AHB_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID0_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID1_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID2_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID3_CLK>,
++				 <&mmcc CAMSS_CSI0_AHB_CLK>,
++				 <&mmcc CAMSS_CSI0_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID0_CLK>,
++				 <&mmcc CAMSS_CSI0PIX_CLK>,
++				 <&mmcc CAMSS_CSI0RDI_CLK>,
++				 <&mmcc CAMSS_CSI1_AHB_CLK>,
++				 <&mmcc CAMSS_CSI1_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID1_CLK>,
++				 <&mmcc CAMSS_CSI1PIX_CLK>,
++				 <&mmcc CAMSS_CSI1RDI_CLK>,
++				 <&mmcc CAMSS_CSI2_AHB_CLK>,
++				 <&mmcc CAMSS_CSI2_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID2_CLK>,
++				 <&mmcc CAMSS_CSI2PIX_CLK>,
++				 <&mmcc CAMSS_CSI2RDI_CLK>,
++				 <&mmcc CAMSS_CSI3_AHB_CLK>,
++				 <&mmcc CAMSS_CSI3_CLK>,
++				 <&mmcc CAMSS_CPHY_CSID3_CLK>,
++				 <&mmcc CAMSS_CSI3PIX_CLK>,
++				 <&mmcc CAMSS_CSI3RDI_CLK>,
++				 <&mmcc CAMSS_CSI0PHYTIMER_CLK>,
++				 <&mmcc CAMSS_CSI1PHYTIMER_CLK>,
++				 <&mmcc CAMSS_CSI2PHYTIMER_CLK>,
++				 <&mmcc CAMSS_CSIPHY0_CLK>,
++                 <&mmcc CAMSS_CSIPHY1_CLK>,
++                 <&mmcc CAMSS_CSIPHY2_CLK>,
++				 <&mmcc CAMSS_CSI_VFE0_CLK>,
++				 <&mmcc CAMSS_CSI_VFE1_CLK>,
++				 <&mmcc CAMSS_ISPIF_AHB_CLK>,
++				 <&mmcc CAMSS_TOP_AHB_CLK>,
++				 <&mmcc CAMSS_VFE0_AHB_CLK>,
++				 <&mmcc CAMSS_VFE0_CLK>,
++				 <&mmcc CAMSS_VFE0_STREAM_CLK>,
++				 <&mmcc CAMSS_VFE1_AHB_CLK>,
++				 <&mmcc CAMSS_VFE1_CLK>,
++				 <&mmcc CAMSS_VFE1_STREAM_CLK>,
++				 <&mmcc CAMSS_VFE_VBIF_AHB_CLK>,
++				 <&mmcc CAMSS_VFE_VBIF_AXI_CLK>;
++			clock-names = "ahb",
++				      "cphy_csid0",
++				      "cphy_csid1",
++				      "cphy_csid2",
++				      "cphy_csid3",
++				      "csi0_ahb",
++				      "csi0",
++				      "csi0_phy",
++				      "csi0_pix",
++				      "csi0_rdi",
++				      "csi1_ahb",
++				      "csi1",
++				      "csi1_phy",
++				      "csi1_pix",
++				      "csi1_rdi",
++				      "csi2_ahb",
++				      "csi2",
++				      "csi2_phy",
++				      "csi2_pix",
++				      "csi2_rdi",
++				      "csi3_ahb",
++				      "csi3",
++				      "csi3_phy",
++				      "csi3_pix",
++				      "csi3_rdi",
++				      "csiphy0_timer",
++				      "csiphy1_timer",
++				      "csiphy2_timer",
++				      "csiphy0",
++                      "csiphy1",
++                      "csiphy2",
++				      "csi_vfe0",
++				      "csi_vfe1",
++				      "ispif_ahb",
++				      "top_ahb",
++				      "vfe0_ahb",
++				      "vfe0",
++				      "vfe0_stream",
++				      "vfe1_ahb",
++				      "vfe1",
++				      "vfe1_stream",
++				      "vfe_ahb",
++				      "vfe_axi";
++			interconnects = <&mnoc MASTER_VFE &bimc SLAVE_EBI>;
++			interconnect-names = "vfe-mem";
++			iommus = <&mmss_smmu 0xc00>,
++				 <&mmss_smmu 0xc01>,
++				 <&mmss_smmu 0xc02>,
++				 <&mmss_smmu 0xc03>;
++			power-domains = <&mmcc CAMSS_VFE0_GDSC>,
++					<&mmcc CAMSS_VFE1_GDSC>;
++			status = "okay";
++
++			ports {
++				#address-cells = <1>;
++				#size-cells = <0>;
++			};
++		};
++
++		cci: cci@ca0c000 {
++			compatible = "qcom,msm8996-cci";
++			#address-cells = <1>;
++			#size-cells = <0>;
++			reg = <0x0ca0c000 0x1000>;
++			interrupts = <GIC_SPI 295 IRQ_TYPE_EDGE_RISING>;
++
++			assigned-clocks = <&mmcc CAMSS_CCI_AHB_CLK>,
++					  <&mmcc CAMSS_CCI_CLK>;
++			assigned-clock-rates = <80000000>, <37500000>;
++			clocks = <&mmcc CAMSS_TOP_AHB_CLK>,
++				 <&mmcc CAMSS_CCI_AHB_CLK>,
++				 <&mmcc CAMSS_CCI_CLK>,
++				 <&mmcc CAMSS_AHB_CLK>;
++			clock-names = "camss_top_ahb",
++				      "cci_ahb",
++				      "cci",
++				      "camss_ahb";
++
++			pinctrl-names = "default";
++			pinctrl-0 = <&cci0_default &cci1_default>;
++			power-domains = <&mmcc CAMSS_TOP_GDSC>;
++			status = "okay";
++
++			cci_i2c0: i2c-bus@0 {
++				reg = <0>;
++				clock-frequency = <400000>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++			};
++
++			cci_i2c1: i2c-bus@1 {
++				reg = <1>;
++				clock-frequency = <400000>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++			};
++		};
++
++};
++&camss {
++    vdda-supply = <&vreg_l2a_1p2>;
++    vdd_sec-supply = <&vreg_l1a_0p875>;
++    ports {
++        port@0 {
++            reg = <0>;
++            mi6_csiphy0_ep: endpoint {
++                clock-lanes = <7>;
++                data-lanes = <0 1 2 3>;
++                remote-endpoint = <&mi6_imx386_ep>;
++            };
++        };
++    };
++};
++&cci {
++    pinctrl-0 = <&cci0_default>;
++};
++&cci_i2c0 {
++    mi6_main_lens: lens@c {
++        compatible = "asahi-kasei,ak7371";
++        reg = <0x0c>;
++        vio-supply = <&vreg_lvs1a_1p8>;
++        vdd-supply = <&mi6_camera_vaf>;
++    };
++    imx386: camera@1a {
++        compatible = "sony,imx386";
++        reg = <0x1a>;
++        clocks = <&mmcc CAMSS_MCLK0_CLK>;
++        assigned-clocks = <&mmcc CAMSS_MCLK0_CLK>;
++        assigned-clock-rates = <24000000>;
++        pinctrl-names = "default";
++        pinctrl-0 = <&msm_mclk0_default>;
++        reset-gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
++        avdd-supply = <&mi6_camera_avdd>;
++        dvdd-supply = <&mi6_camera_dvdd>;
++        dovdd-supply = <&vreg_lvs1a_1p8>;
++        orientation = <1>;
++        rotation = <90>;
++        lens-focus = <&mi6_main_lens>;
++        port {
++            mi6_imx386_ep: endpoint {
++                data-lanes = <1 2 3 4>;
++                link-frequencies = /bits/ 64 <498000000 172000000 385000000 446000000>;
++                remote-endpoint = <&mi6_csiphy0_ep>;
++            };
++        };
++    };
++};
++
++&pm8998_gpio {
++    mi6_camera_dvdd_gpio: camera-dvdd-gpio {
++        pins = "gpio20";
++        function = "normal";
++        power-source = <1>;
++        bias-disable;
++        drive-push-pull;
++        output-low;
++    };
++};
+--- a/drivers/media/platform/qcom/camss/camss-csid-4-7.c
++++ b/drivers/media/platform/qcom/camss/camss-csid-4-7.c
+@@ -9,6 +9,7 @@
+ #include <linux/completion.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/of.h>
+ #include <linux/kernel.h>
+ #include <linux/of.h>
+ 
+@@ -194,6 +195,11 @@
+ 	},
+ };
+ 
++static int mi6_csid_phy = -1;
++module_param(mi6_csid_phy, int, 0600);
++static bool mi6_csid_debug;
++module_param(mi6_csid_debug, bool, 0600);
++
+ static void csid_configure_stream(struct csid_device *csid, u8 enable)
+ {
+ 	struct csid_testgen_config *tg = &csid->testgen;
+@@ -248,8 +254,10 @@
+ 
+ 			writel_relaxed(val, csid->base + CAMSS_CSID_CORE_CTRL_0);
+ 
+-			val = phy->csiphy_id << 17;
+-			val |= 0x9;
++			val = ((mi6_csid_phy >= 0 && mi6_csid_phy <= 2) ?
++			       mi6_csid_phy : phy->csiphy_id) << 17;
++			val |= of_device_is_compatible(csid->camss->dev->of_node,
++					"qcom,msm8998-camss") ? 0xf : 0x9;
+ 
+ 			writel_relaxed(val, csid->base + CAMSS_CSID_CORE_CTRL_1);
+ 		}
+@@ -284,6 +292,12 @@
+ 			writel_relaxed(val, csid->base + CAMSS_CSID_TG_CTRL);
+ 		}
+ 	} else {
++		if (mi6_csid_debug) {
++			u32 regs[] = {0x4,0x8,0xc,0x14,0x24,0x68,0x6c,0x70,0x74,0x78,0x7c,0x80,0x98,0x9c,0xa0};
++			unsigned int i;
++			for (i = 0; i < ARRAY_SIZE(regs); i++)
++				dev_info(csid->camss->dev, "CSID debug reg%#x=%#x\n", regs[i], readl_relaxed(csid->base + regs[i]));
++		}
+ 		if (tg->enabled) {
+ 			val = CAMSS_CSID_TG_CTRL_DISABLE;
+ 			writel_relaxed(val, csid->base + CAMSS_CSID_TG_CTRL);
+--- a/drivers/media/platform/qcom/camss/camss-csiphy.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy.c
+@@ -170,9 +170,11 @@
+ 				return -EINVAL;
+ 			}
+ 
+-			csiphy->timer_clk_rate = round_rate;
+-
+-			ret = clk_set_rate(clock->clk, csiphy->timer_clk_rate);
++			/* PHY source and settle timer are distinct clocks. */
++			if (strstr(clock->name, "_timer"))
++				csiphy->timer_clk_rate = round_rate;
++
++			ret = clk_set_rate(clock->clk, round_rate);
+ 			if (ret < 0) {
+ 				dev_err(dev, "clk set rate failed: %d\n", ret);
+ 				return ret;
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -466,6 +466,172 @@
+ 	}
+ };
+ 
++static const struct resources csiphy_res_8998[] = {
++	/* CSIPHY0 */
++	{
++		.regulators = {},
++		.clock = { "top_ahb", "ispif_ahb", "ahb", "csiphy0_timer",
++			   "csi0_phy", "csiphy0" },
++		.clock_rate = { { 0 },
++				{ 0 },
++				{ 0 },
++				{ 100000000, 200000000, 269333333 },
++				{ 274290000, 300000000, 384000000 } },
++		.reg = { "csiphy0", "csiphy0_clk_mux" },
++		.interrupt = { "csiphy0" }
++	},
++
++	/* CSIPHY1 */
++	{
++		.regulators = {},
++		.clock = { "top_ahb", "ispif_ahb", "ahb", "csiphy1_timer",
++			   "csi1_phy", "csiphy1" },
++		.clock_rate = { { 0 },
++				{ 0 },
++				{ 0 },
++				{ 100000000, 200000000, 269333333 },
++				{ 274290000, 300000000, 384000000 } },
++		.reg = { "csiphy1", "csiphy1_clk_mux" },
++		.interrupt = { "csiphy1" }
++	},
++
++	/* CSIPHY2 */
++	{
++		.regulators = {},
++		.clock = { "top_ahb", "ispif_ahb", "ahb", "csiphy2_timer",
++			   "csi2_phy", "csiphy2" },
++		.clock_rate = { { 0 },
++				{ 0 },
++				{ 0 },
++				{ 100000000, 200000000, 269333333 },
++				{ 274290000, 300000000, 384000000 } },
++		.reg = { "csiphy2", "csiphy2_clk_mux" },
++		.interrupt = { "csiphy2" }
++	}
++};
++
++static const struct resources csid_res_8998[] = {
++	/* CSID0 */
++	{
++		.regulators = { "vdda", "vdd_sec" },
++		.clock = { "top_ahb", "ispif_ahb", "csi0_ahb", "ahb",
++			   "csi0", "csi0_phy", "csi0_pix", "csi0_rdi",
++			   "cphy_csid0" },
++		.clock_rate = { { 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 274290000, 300000000, 384000000, 576000000 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "csid0" },
++		.interrupt = { "csid0" }
++	},
++
++	/* CSID1 */
++	{
++		.regulators = { "vdda", "vdd_sec" },
++		.clock = { "top_ahb", "ispif_ahb", "csi1_ahb", "ahb",
++			   "csi1", "csi1_phy", "csi1_pix", "csi1_rdi",
++			   "cphy_csid1" },
++		.clock_rate = { { 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 274290000, 300000000, 384000000, 576000000 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "csid1" },
++		.interrupt = { "csid1" }
++	},
++
++	/* CSID2 */
++	{
++		.regulators = { "vdda", "vdd_sec" },
++		.clock = { "top_ahb", "ispif_ahb", "csi2_ahb", "ahb",
++			   "csi2", "csi2_phy", "csi2_pix", "csi2_rdi",
++			   "cphy_csid2" },
++		.clock_rate = { { 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 274290000, 300000000, 384000000, 576000000 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "csid2" },
++		.interrupt = { "csid2" }
++	},
++
++	/* CSID3 */
++	{
++		.regulators = { "vdda", "vdd_sec" },
++		.clock = { "top_ahb", "ispif_ahb", "csi3_ahb", "ahb",
++			   "csi3", "csi3_phy", "csi3_pix", "csi3_rdi",
++			   "cphy_csid3" },
++		.clock_rate = { { 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 274290000, 300000000, 384000000, 576000000 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "csid3" },
++		.interrupt = { "csid3" }
++	}
++};
++
++static const struct resources vfe_res_8998[] = {
++	/* VFE0 */
++	{
++		.regulators = {},
++		.clock = { "top_ahb", "ahb", "vfe0",
++			   "csi_vfe0", "vfe_ahb", "vfe0_ahb", "vfe_axi",
++			   "vfe0_stream"},
++		.clock_rate = {
++				{ 0 },
++				{ 0 },
++				{ 200000000, 300000000, 320000000,
++				  384000000, 404000000, 480000000,
++				  576000000, 600000000 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "vfe0" },
++		.interrupt = { "vfe0" }
++	},
++
++	/* VFE1 */
++	{
++		.regulators = {},
++		.clock = { "top_ahb", "ahb", "vfe1",
++			   "csi_vfe1", "vfe_ahb", "vfe1_ahb", "vfe_axi",
++			   "vfe1_stream"},
++		.clock_rate = {
++				{ 0 },
++				{ 0 },
++				{ 200000000, 300000000, 320000000,
++				  384000000, 404000000, 480000000,
++				  576000000, 600000000 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "vfe1" },
++		.interrupt = { "vfe1" }
++	}
++};
++
+ static const struct resources csiphy_res_845[] = {
+ 	/* CSIPHY0 */
+ 	{
+@@ -1138,10 +1304,13 @@
+ 		ispif_res = &ispif_res_8x96;
+ 		vfe_res = vfe_res_8x96;
+ 	} else if (camss->version == CAMSS_660) {
+-		csiphy_res = csiphy_res_660;
+-		csid_res = csid_res_660;
++		csiphy_res = of_device_is_compatible(camss->dev->of_node, "qcom,msm8998-camss") ?
++			csiphy_res_8998 : csiphy_res_660;
++		csid_res = of_device_is_compatible(camss->dev->of_node, "qcom,msm8998-camss") ?
++			csid_res_8998 : csid_res_660;
+ 		ispif_res = &ispif_res_660;
+-		vfe_res = vfe_res_660;
++		vfe_res = of_device_is_compatible(camss->dev->of_node, "qcom,msm8998-camss") ?
++			vfe_res_8998 : vfe_res_660;
+ 	}  else if (camss->version == CAMSS_845) {
+ 		csiphy_res = csiphy_res_845;
+ 		csid_res = csid_res_845;
+@@ -1517,6 +1686,14 @@
+ 		nbr_icc_paths =	ICC_SM8250_COUNT;
+ 	}
+ 
++	if (of_device_is_compatible(camss->dev->of_node, "qcom,msm8998-camss")) {
++		camss->icc_path[0] = devm_of_icc_get(camss->dev, "vfe-mem");
++		if (IS_ERR(camss->icc_path[0]))
++			return PTR_ERR(camss->icc_path[0]);
++		camss->icc_bw_tbl[0].avg = 400000;
++		camss->icc_bw_tbl[0].peak = 1600000;
++	}
++
+ 	for (i = 0; i < nbr_icc_paths; i++) {
+ 		camss->icc_path[i] = devm_of_icc_get(camss->dev,
+ 						     icc_res[i].name);
+@@ -1561,7 +1738,8 @@
+ 		camss->csid_num = 4;
+ 		camss->vfe_num = 2;
+ 	} else if (of_device_is_compatible(dev->of_node,
+-					   "qcom,sdm660-camss")) {
++					   "qcom,sdm660-camss") ||
++		   of_device_is_compatible(dev->of_node, "qcom,msm8998-camss")) {
+ 		camss->version = CAMSS_660;
+ 		camss->csiphy_num = 3;
+ 		camss->csid_num = 4;
+@@ -1593,7 +1771,7 @@
+ 		return -ENOMEM;
+ 
+ 	if (camss->version == CAMSS_8x16 ||
+-	    camss->version == CAMSS_8x96) {
++	    camss->version == CAMSS_8x96 || camss->version == CAMSS_660) {
+ 		camss->ispif = devm_kcalloc(dev, 1, sizeof(*camss->ispif), GFP_KERNEL);
+ 		if (!camss->ispif)
+ 			return -ENOMEM;
+@@ -1637,9 +1815,14 @@
+ 		goto err_cleanup;
+ 	}
+ 
++	ret = camss_configure_pd(camss);
++	if (ret < 0)
++		goto err_register_entities;
++	pm_runtime_enable(dev);
++
+ 	ret = camss_register_entities(camss);
+ 	if (ret < 0)
+-		goto err_register_entities;
++		goto err_pm_domains;
+ 
+ 	if (num_subdevs) {
+ 		camss->notifier.ops = &camss_subdev_notifier_ops;
+@@ -1668,18 +1851,16 @@
+ 		}
+ 	}
+ 
+-	ret = camss_configure_pd(camss);
+-	if (ret < 0) {
+-		dev_err(dev, "Failed to configure power domains: %d\n", ret);
+-		return ret;
+-	}
+-
+-	pm_runtime_enable(dev);
+-
+ 	return 0;
+ 
+ err_register_subdevs:
+ 	camss_unregister_entities(camss);
++err_pm_domains:
++	pm_runtime_disable(dev);
++	for (num_subdevs = 0; num_subdevs < camss->genpd_num; num_subdevs++) {
++		device_link_del(camss->genpd_link[num_subdevs]);
++		dev_pm_domain_detach(camss->genpd[num_subdevs], true);
++	}
+ err_register_entities:
+ 	v4l2_device_unregister(&camss->v4l2_dev);
+ err_cleanup:
+@@ -1727,6 +1908,7 @@
+ static const struct of_device_id camss_dt_match[] = {
+ 	{ .compatible = "qcom,msm8916-camss" },
+ 	{ .compatible = "qcom,msm8996-camss" },
++	{ .compatible = "qcom,msm8998-camss" },
+ 	{ .compatible = "qcom,sdm660-camss" },
+ 	{ .compatible = "qcom,sdm845-camss" },
+ 	{ .compatible = "qcom,sm8250-camss" },
+@@ -1744,6 +1926,8 @@
+ 
+ 	if (camss->version == CAMSS_8250)
+ 		nbr_icc_paths =	ICC_SM8250_COUNT;
++	else if (of_device_is_compatible(camss->dev->of_node, "qcom,msm8998-camss"))
++		nbr_icc_paths = 1;
+ 
+ 	for (i = 0; i < nbr_icc_paths; i++) {
+ 		ret = icc_set_bw(camss->icc_path[i], 0, 0);
+@@ -1763,6 +1947,8 @@
+ 
+ 	if (camss->version == CAMSS_8250)
+ 		nbr_icc_paths =	ICC_SM8250_COUNT;
++	else if (of_device_is_compatible(camss->dev->of_node, "qcom,msm8998-camss"))
++		nbr_icc_paths = 1;
+ 
+ 	for (i = 0; i < nbr_icc_paths; i++) {
+ 		ret = icc_set_bw(camss->icc_path[i],
+--- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+@@ -14,6 +14,7 @@
+ #include <linux/delay.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/of.h>
+ 
+ #define CSIPHY_3PH_LNn_CFG1(n)			(0x000 + 0x100 * (n))
+ #define CSIPHY_3PH_LNn_CFG1_SWI_REC_DLY_PRG	(BIT(7) | BIT(6))
+@@ -294,16 +295,25 @@
+ 	writel_relaxed(0x0, csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(0));
+ }
+ 
++static bool mi6_phy_debug;
++module_param(mi6_phy_debug, bool, 0600);
++static u32 mi6_phy_seen[11];
++static unsigned int mi6_phy_irqs;
++
+ static irqreturn_t csiphy_isr(int irq, void *dev)
+ {
+ 	struct csiphy_device *csiphy = dev;
+ 	int i;
+ 
++	if (mi6_phy_debug)
++		mi6_phy_irqs++;
+ 	for (i = 0; i < 11; i++) {
+ 		int c = i + 22;
+ 		u8 val = readl_relaxed(csiphy->base +
+ 				       CSIPHY_3PH_CMN_CSI_COMMON_STATUSn(i));
+ 
++		if (mi6_phy_debug)
++			mi6_phy_seen[i] |= val;
+ 		writel_relaxed(val, csiphy->base +
+ 				    CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(c));
+ 	}
+@@ -462,6 +472,59 @@
+ 	return lane_mask;
+ }
+ 
++/* MSM8998 v2.1 CSIPHY v5.01 D-PHY sequence from Xiaomi sagit-p-oss.
++ * Register meanings and values: msm_csiphy_5_0_1_hwreg.h and
++ * msm_csiphy_2phase_lane_config_v50(), GPL-2.0, The Linux Foundation.
++ * This is distinct from SDM660's older generation-one sequence.
++ */
++static int mi6_hs_settle = -1;
++module_param(mi6_hs_settle, int, 0600);
++
++static void csiphy_msm8998_config_lanes(struct csiphy_device *csiphy,
++                                      struct csiphy_config *cfg,
++                                      u8 settle_cnt, s64 link_freq)
++{
++    struct csiphy_lanes_cfg *lanes = &cfg->csi2->lane_cfg;
++    unsigned int i, offset;
++
++    /* Sample in the middle of CSI-2's 85ns+6UI .. 145ns+10UI window.
++     * The inherited minimum, rounded down, landed below that window.
++     */
++    if (link_freq > 0) {
++        u64 ui_ps = DIV_ROUND_UP_ULL(1000000000000ULL, 2 * link_freq);
++        /* DIV_ROUND_UP_ULL uses do_div's 32-bit divisor in Linux 6.0.
++         * Picoseconds per second exceeds that width: use a 64-bit divisor.
++         */
++        u64 ticks = div64_u64((115000 + 8 * ui_ps) * csiphy->timer_clk_rate +
++                             1000000000000ULL - 1, 1000000000000ULL);
++        settle_cnt = clamp_t(u64, ticks > 6 ? ticks - 6 : 0, 1, 255);
++    }
++    if (mi6_hs_settle >= 1 && mi6_hs_settle <= 255)
++        settle_cnt = mi6_hs_settle;
++    if (mi6_phy_debug)
++        dev_info(csiphy->camss->dev, "PHY timing: link=%lld timer=%u settle=%u\n",
++                 link_freq, csiphy->timer_clk_rate, settle_cnt);
++
++    writel_relaxed(0x04, csiphy->base + 0x728);
++    writel_relaxed(0xa5, csiphy->base + 0x70c);
++    for (i = 0; i <= lanes->num_data; i++) {
++        bool clock_lane = i == lanes->num_data;
++        offset = clock_lane ? 0x700 : lanes->data[i].pos * 0x200;
++        writel_relaxed(settle_cnt, csiphy->base + offset + 0x008);
++        writel_relaxed(0x01, csiphy->base + offset + 0x02c);
++        writel_relaxed(0x0f, csiphy->base + offset + 0x034);
++        writel_relaxed(0x0a, csiphy->base + offset + 0x01c);
++        writel_relaxed(0x60, csiphy->base + offset + 0x014);
++        writel_relaxed(0xb8, csiphy->base + offset + 0x03c);
++        writel_relaxed(clock_lane ? 0x80 : 0x91, csiphy->base + offset);
++        writel_relaxed(0x04, csiphy->base + offset + 0x024);
++        writel_relaxed(0x0c, csiphy->base + offset + 0x004);
++        writel_relaxed(0x52, csiphy->base + offset + 0x010);
++        writel_relaxed(0xfe, csiphy->base + offset + 0x038);
++    }
++}
++
++
+ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
+ 				struct csiphy_config *cfg,
+ 				s64 link_freq, u8 lane_mask)
+@@ -490,19 +553,35 @@
+ 	val = 0x00;
+ 	writel_relaxed(val, csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(0));
+ 
+-	if (is_gen2)
++	if (of_device_is_compatible(csiphy->camss->dev->of_node, "qcom,msm8998-camss"))
++		csiphy_msm8998_config_lanes(csiphy, cfg, settle_cnt, link_freq);
++	else if (is_gen2)
+ 		csiphy_gen2_config_lanes(csiphy, settle_cnt);
+ 	else
+ 		csiphy_gen1_config_lanes(csiphy, cfg, settle_cnt);
+ 
+-	/* IRQ_MASK registers - disable all interrupts */
+-	for (i = 11; i < 22; i++)
+-		writel_relaxed(0, csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(i));
++	mi6_phy_irqs = 0;
++	memset(mi6_phy_seen, 0, sizeof(mi6_phy_seen));
++	for (i = 11; i < 22; i++) {
++		u8 mask[] = { 0xff, 0xff, 0xfb, 0xff, 0x7f, 0xff, 0xff, 0xef, 0xff, 0xff, 0xff };
++		writel_relaxed(mi6_phy_debug ? mask[i - 11] : 0,
++			       csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(i));
++	}
+ }
+ 
+ static void csiphy_lanes_disable(struct csiphy_device *csiphy,
+ 				 struct csiphy_config *cfg)
+ {
++	int i;
++	if (mi6_phy_debug) {
++		u32 regs[] = {0x0,0x4,0x8,0x14,0x34,0x700,0x704,0x70c,0x814,0x818,0x81c,0x82c};
++		for (i = 0; i < ARRAY_SIZE(regs); i++)
++			dev_info(csiphy->camss->dev, "PHY debug reg%#x=%#x\n", regs[i], readl_relaxed(csiphy->base + regs[i]));
++		dev_info(csiphy->camss->dev, "PHY debug: irqs=%u timer=%u\n", mi6_phy_irqs, csiphy->timer_clk_rate);
++		for (i = 0; i < 11; i++)
++			dev_info(csiphy->camss->dev, "PHY debug status%d=%#x seen=%#x\n", i,
++				 readl_relaxed(csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_STATUSn(i)), mi6_phy_seen[i]);
++	}
+ 	writel_relaxed(0, csiphy->base +
+ 			  CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(5));
+ 
+--- a/drivers/clk/qcom/mmcc-msm8998.c
++++ b/drivers/clk/qcom/mmcc-msm8998.c
+@@ -928,6 +928,7 @@
+ 
+ static struct clk_rcg2 mclk0_clk_src = {
+ 	.cmd_rcgr = 0x3360,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,
+@@ -941,6 +942,7 @@
+ 
+ static struct clk_rcg2 mclk1_clk_src = {
+ 	.cmd_rcgr = 0x3390,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,
+@@ -954,6 +956,7 @@
+ 
+ static struct clk_rcg2 mclk2_clk_src = {
+ 	.cmd_rcgr = 0x33c0,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,
+@@ -967,6 +970,7 @@
+ 
+ static struct clk_rcg2 mclk3_clk_src = {
+ 	.cmd_rcgr = 0x33f0,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,

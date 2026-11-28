@@ -1,0 +1,11 @@
+{
+  "core_source": "kernel/; accepted #30 including USB drd.c; entire baseline compared",
+  "core_build_id": "8c6e67a93f9696f187383f0c021f0f66193ab834",
+  "config_sha256": "21415a50dead696c80c232b96c7adcaeedb53541bfbf7f75b6e342c787d849b3",
+  "original_module_symvers_sha256": "6ae394f66ad3e1c56e0325f3dbb3f29583347a4ad9d581a0b844608d3b93ede9",
+  "wifi_override_source": "wifi-reconnect/source/; exact paired modules including 0013/0014 station teardown fixes",
+  "inherited_wifi_directory_is_historical": true,
+  "matching_module_count": 284,
+  "runtime_overlay_from_latest_phone_snapshot": true,
+  "fresh_bit_reproducible_build_claimed": false
+}

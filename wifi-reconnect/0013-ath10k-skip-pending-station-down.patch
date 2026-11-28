@@ -1,0 +1,31 @@
+Subject: wifi: ath10k: skip disassociation down for a station vdev that is not up (6.0 backport)
+Author: Shunsuke Nagashima
+Upstream: https://lore-kernel.gnuweeb.org/linux-wireless/20261016-ath10k-series-v1-send-v1-2-c847697b3558@nagashi.ma/
+Status: posted series; merged status not asserted
+
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3176,10 +3176,19 @@
+ 	ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i disassoc bssid %pM\n",
+ 		   arvif->vdev_id, arvif->bssid);
+ 
+-	ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);
+-	if (ret)
+-		ath10k_warn(ar, "failed to down vdev %i: %d\n",
+-			    arvif->vdev_id, ret);
++	/* During hw restart reconfiguration, a pending station has a peer
++	 * but is not up. Sending DOWN then asserts WCN3990 firmware.
++	 */
++	if (arvif->is_up) {
++		ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);
++		if (ret)
++			ath10k_warn(ar, "failed to down vdev %i: %d\n",
++				    arvif->vdev_id, ret);
++	} else {
++		ath10k_dbg(ar, ATH10K_DBG_MAC,
++			   "mac vdev %i disassoc bssid %pM skip down (not up)\n",
++			   arvif->vdev_id, arvif->bssid);
++	}
+ 
+ 	arvif->def_wep_key_idx = -1;
+ 	arvif->is_up = false;

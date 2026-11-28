@@ -1,0 +1,350 @@
+--- a/Makefile
++++ b/Makefile
+@@ -13,9 +13,9 @@
+ TFA_MUTE_DURING_SWITCHING_PROFILE=1
+ 
+ # cc flags
+-ccflags-y               := -DTFA_DEBUG
++ccflags-y               :=
+ ccflags-y               += -DTFADSP_DEBUG
+-ccflags-y               += -DTFADSP_32BITS
++# Mi6 TFA9888 uses native 24-bit I2C DSP messages (not external-DSP 32-bit transport).
+ ccflags-y               += -DTFADSP_DSP_BUFFER_POOL
+ ccflags-y               += -DTFA_EXCEPTION_AT_TRANSITION
+ ccflags-y               += -DTFA_USE_DEVICE_SPECIFIC_CONTROL
+@@ -23,10 +23,10 @@
+ ccflags-y               += -DTFA_NO_SND_FORMAT_CHECK
+ ccflags-y               += -DTFA_VOID_APIV_IN_FILE
+ ccflags-y               += -DTFA_MUTE_DURING_SWITCHING_PROFILE
+-ccflags-y               += -I./inc
++ccflags-y               += -I$(src)/inc
+ ccflags-y               += -Werror
+ 
+-EXTRA_CFLAGS += -I./inc
++EXTRA_CFLAGS += -I$(src)/inc
+ 
+ snd-soc-tfa98xx-objs += tfa98xx.o
+ snd-soc-tfa98xx-objs += tfa_container.o
+@@ -34,4 +34,4 @@
+ snd-soc-tfa98xx-objs += tfa_init.o
+ 
+ # built-in driver
+-obj-y	+= snd-soc-tfa98xx.o
++obj-m	+= snd-soc-tfa98xx.o
+--- a/tfa98xx.c
++++ b/tfa98xx.c
+@@ -18,6 +18,7 @@
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/firmware.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/debugfs.h>
+ #include <linux/version.h>
+ #include <linux/input.h>
+@@ -3063,7 +3064,7 @@
+ 
+ #if defined(TFA_DBGFS_CHECK_MTPEX)
+ #if KERNEL_VERSION(4, 18, 0) <= LINUX_VERSION_CODE
+-	value = snd_soc_component_read32(tfa98xx->component,
++	value = snd_soc_component_read(tfa98xx->component,
+ 		TFA98XX_KEY2_PROTECTED_MTP0);
+ #else
+ 	value = snd_soc_read(tfa98xx->codec, TFA98XX_KEY2_PROTECTED_MTP0);
+@@ -3135,7 +3136,7 @@
+ 	tfa98xx->dsp_fw_state = TFA98XX_DSP_FW_PENDING;
+ 	mutex_unlock(&probe_lock);
+ 
+-	return request_firmware_nowait(THIS_MODULE, FW_ACTION_HOTPLUG,
++	return request_firmware_nowait(THIS_MODULE, true,
+ 		fw_name, tfa98xx->dev, GFP_KERNEL,
+ 		tfa98xx, tfa98xx_container_loaded);
+ }
+@@ -3261,39 +3262,39 @@
+ 		// temporal debugging
+ 		mutex_lock(&tfa98xx->dsp_lock);
+ #if KERNEL_VERSION(4, 18, 0) <= LINUX_VERSION_CODE
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_SYS_CONTROL0);
+ 		pr_debug("[%d] SYS_CONTROL0: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_SYS_CONTROL1);
+ 		pr_debug("[%d] SYS_CONTROL1: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_SYS_CONTROL2);
+ 		pr_debug("[%d] SYS_CONTROL2: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_CLOCK_CONTROL);
+ 		pr_debug("[%d] CLOCK_CONTROL: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_STATUS_FLAGS0);
+ 		pr_debug("[%d] STATUS_FLAG0: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_STATUS_FLAGS1);
+ 		pr_debug("[%d] STATUS_FLAG1: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_STATUS_FLAGS3);
+ 		pr_debug("[%d] STATUS_FLAG3: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_STATUS_FLAGS4);
+ 		pr_debug("[%d] STATUS_FLAG4: 0x%04x\n",
+ 			active_handle, val);
+-		val = snd_soc_component_read32(tfa98xx->component,
++		val = snd_soc_component_read(tfa98xx->component,
+ 			TFA98XX_TDM_CONFIG0);
+ 		pr_debug("[%d] TDM_CONFIG0: 0x%04x\n",
+ 			active_handle, val);
+@@ -3994,10 +3995,10 @@
+ 			.formats = TFA98XX_FORMATS,
+ 		},
+ 		.ops = &tfa98xx_dai_ops,
+-		.symmetric_rates = 1,
++		.symmetric_rate = 1,
+ #if KERNEL_VERSION(3, 14, 0) <= LINUX_VERSION_CODE
+ 		.symmetric_channels = 1,
+-		.symmetric_samplebits = 0,
++		.symmetric_sample_bits = 0,
+ #endif
+ 	},
+ };
+@@ -4366,6 +4367,58 @@
+ 	return stream_counter;
+ }
+ 
++/* Mi6 has AAC and SSI speaker variants; match the original three-state ID.
++ * Only input pulls are changed. Never guess a tuning container for unknown ID.
++ */
++static int mi6_select_speaker_firmware(struct device *dev)
++{
++	struct pinctrl *pins;
++	struct pinctrl_state *up, *down, *idle;
++	int gpio, ret, high, low;
++
++	if (!of_find_property(dev->of_node, "xiaomi,speaker-id-gpios", NULL))
++		return 0;
++	gpio = of_get_named_gpio(dev->of_node, "xiaomi,speaker-id-gpios", 0);
++	if (gpio < 0)
++		return gpio;
++	ret = devm_gpio_request_one(dev, gpio, GPIOF_IN, "mi6-speaker-id");
++	if (ret)
++		return ret;
++	pins = devm_pinctrl_get(dev);
++	if (IS_ERR(pins))
++		return PTR_ERR(pins);
++	up = pinctrl_lookup_state(pins, "speaker-id-up");
++	down = pinctrl_lookup_state(pins, "speaker-id-down");
++	idle = pinctrl_lookup_state(pins, "default");
++	if (IS_ERR(up) || IS_ERR(down) || IS_ERR(idle))
++		return -EINVAL;
++	ret = pinctrl_select_state(pins, up);
++	if (ret)
++		return ret;
++	usleep_range(1000, 1500);
++	high = gpio_get_value_cansleep(gpio);
++	ret = pinctrl_select_state(pins, down);
++	if (ret) {
++		pinctrl_select_state(pins, idle);
++		return ret;
++	}
++	usleep_range(1000, 1500);
++	low = gpio_get_value_cansleep(gpio);
++	ret = pinctrl_select_state(pins, idle);
++	if (ret)
++		return ret;
++	if (high == 0 && low == 0)
++		fw_name = "mi6-audio/tfa98xx_aac.cnt";
++	else if (high == 1 && low == 0)
++		fw_name = "mi6-audio/tfa98xx_ssi.cnt";
++	else {
++		dev_err(dev, "Unknown speaker ID (%d/%d); refusing tuning\n", high, low);
++		return -ENODEV;
++	}
++	dev_info(dev, "Mi6 speaker ID %d/%d, firmware %s\n", high, low, fw_name);
++	return 0;
++}
++
+ static int tfa98xx_i2c_probe(struct i2c_client *i2c,
+ 	const struct i2c_device_id *id)
+ {
+@@ -4375,6 +4428,10 @@
+ 	int irq_flags;
+ 	unsigned int reg;
+ 	int ret;
++
++	ret = mi6_select_speaker_firmware(&i2c->dev);
++	if (ret)
++		return ret;
+ 
+ 	pr_info("%s: start probing\n", __func__);
+ 	pr_info("addr=0x%x\n", i2c->addr);
+@@ -4625,10 +4682,7 @@
+ 	snd_soc_unregister_codec(&i2c->dev);
+ #endif
+ 
+-	if (gpio_is_valid(tfa98xx->irq_gpio))
+-		devm_gpio_free(&i2c->dev, tfa98xx->irq_gpio);
+-	if (gpio_is_valid(tfa98xx->reset_gpio))
+-		devm_gpio_free(&i2c->dev, tfa98xx->reset_gpio);
++	/* GPIOs are devm-managed and released after remove returns. */
+ 
+ 	mutex_lock(&tfa98xx_mutex);
+ 	list_del(&tfa98xx->list);
+@@ -4664,6 +4718,7 @@
+ 	{.compatible = "nxp,tfa9912"},
+ 	{},
+ };
++MODULE_DEVICE_TABLE(of, tfa98xx_dt_match);
+ #endif
+ 
+ static struct i2c_driver tfa98xx_i2c_driver = {
+--- a/tfa_container.c
++++ b/tfa_container.c
+@@ -2347,7 +2347,7 @@
+ 	}
+ 
+ 	/* TODO?: put SetRe25C message to indicate all messages are send */
+-	if (tfa->ext_dsp) { /* check only master device */
++	if (tfa->ext_dsp > 0) { /* check only master device */
+ 		/* put SetRe25C message to indicate all messages are send */
+ 		pr_info("%s: tfa_set_calibration_values\n", __func__);
+ 		tfa_dev_set_swprof(tfa, (unsigned short)prof_idx);
+--- a/tfa_dsp.c
++++ b/tfa_dsp.c
+@@ -107,7 +107,7 @@
+ /*
+  * interrupt bit function to clear
+  */
+-int tfa_irq_clear(struct tfa_device *tfa, enum tfa9912_irq bit)
++int tfa_irq_clear(struct tfa_device *tfa, int bit)
+ {
+ 	unsigned char reg;
+ 
+@@ -132,7 +132,7 @@
+ /*
+  * return state of irq or -1 if illegal bit
+  */
+-int tfa_irq_get(struct tfa_device *tfa, enum tfa9912_irq bit)
++int tfa_irq_get(struct tfa_device *tfa, int bit)
+ {
+ 	uint16_t value;
+ 	int reg, mask;
+@@ -152,7 +152,7 @@
+ /*
+  * interrupt bit function that operates on the shadow regs in the handle
+  */
+-int tfa_irq_ena(struct tfa_device *tfa, enum tfa9912_irq bit, int state)
++int tfa_irq_ena(struct tfa_device *tfa, int bit, int state)
+ {
+ 	uint16_t value, new_value;
+ 	int reg = 0, mask;
+@@ -231,7 +231,7 @@
+ /*
+  * interrupt bit function that sets the polarity
+  */
+-int tfa_irq_set_pol(struct tfa_device *tfa, enum tfa9912_irq bit, int state)
++int tfa_irq_set_pol(struct tfa_device *tfa, int bit, int state)
+ {
+ 	uint16_t value, new_value;
+ 	int reg = 0, mask;
+@@ -3359,6 +3359,7 @@
+ 	case 0x78:
+ 		snprintf(reg_state, 50, "%s, IPM %d", reg_state,
+ 			tfa_get_bf(tfa, TFA9878_BF_IPM));
++		fallthrough;
+ 	case 0x74:
+ 		snprintf(reg_state, 50, "%s, LPM1MODE %d", reg_state,
+ 			TFA7478_GET_BF(tfa, LPM1MODE));
+@@ -3557,7 +3558,7 @@
+ 		&& (tfa->daimap == TFA98XX_DAI_TDM))
+ 		tfa->sync_iv_delay = 1;
+ 
+-	if (tfa->ext_dsp) {
++	if (tfa->ext_dsp > 0) {
+ 		/* always send the SetRe25 message
+ 		 * to indicate all messages are send
+ 		 */
+@@ -4426,7 +4427,7 @@
+ 	char prof_name[MAX_CONTROL_NAME] = {0};
+ 
+ #if defined(TFA_USE_WAITQUEUE_SEQ)
+-	if (tfa->ext_dsp) {
++	if (tfa->ext_dsp > 0) {
+ 		int rc;
+ 
+ 		pr_info("%s: wait until set_calibration\n",
+@@ -5496,50 +5497,8 @@
+ enum tfa_error tfa_dev_mtp_set(struct tfa_device *tfa,
+ 	enum tfa_mtp item, int value)
+ {
+-	enum tfa_error err = tfa_error_ok;
+-
+-	switch (item) {
+-	case TFA_MTP_OTC:
+-		err = tfa98xx_set_mtp(tfa,
+-			(uint16_t)(value << TFA98XX_KEY2_PROTECTED_MTP0_MTPOTC_POS),
+-			TFA98XX_KEY2_PROTECTED_MTP0_MTPOTC_MSK);
+-		break;
+-	case TFA_MTP_EX:
+-		err = tfa98xx_set_mtp(tfa,
+-			(uint16_t)(value << TFA98XX_KEY2_PROTECTED_MTP0_MTPEX_POS),
+-			TFA98XX_KEY2_PROTECTED_MTP0_MTPEX_MSK);
+-		break;
+-	case TFA_MTP_RE25:
+-	case TFA_MTP_RE25_PRIM:
+-		if (tfa->tfa_family == 2) {
+-			tfa98xx_key2(tfa, 0); /* unlock */
+-			if ((tfa->rev & 0xFF) == 0x88)
+-				TFA_SET_BF(tfa, R25CL, (uint16_t)value);
+-			else {
+-				TFA_SET_BF(tfa, R25C, (uint16_t)value);
+-				if (tfa->is_probus_device == 1
+-					&& TFA_GET_BF(tfa, MTPOTC) == 1) {
+-					pr_info("%s: write Re25 to MTP\n", __func__);
+-					tfa2_manual_mtp_cpy(tfa, 0xF4, value, 2);
+-				} else
+-					TFA_SET_BF(tfa, CIMTP, 1);
+-			}
+-			tfa98xx_key2(tfa, 1); /* lock */
+-		}
+-		break;
+-	case TFA_MTP_RE25_SEC:
+-		if ((tfa->rev & 0xFF) == 0x88)
+-			TFA_SET_BF(tfa, R25CR, (uint16_t)value);
+-		else {
+-			pr_debug("Error: Current device has no secondary Re25 channel\n");
+-			err = tfa_error_bad_param;
+-		}
+-		break;
+-	case TFA_MTP_LOCK:
+-		break;
+-	}
+-
+-	return err;
++	/* Factory calibration is read-only in the Mi6 Linux port. */
++	return tfa_error_bad_param;
+ }
+ 
+ int tfa_get_pga_gain(struct tfa_device *tfa)
+@@ -5693,7 +5652,7 @@
+ 					err);
+ 			else
+ 				pr_info("Setting i2c registers after I2CR succesfull\n");
+-				tfa_dev_set_state(tfa, TFA_STATE_UNMUTE, 0);
++			tfa_dev_set_state(tfa, TFA_STATE_UNMUTE, 0);
+ 
+ 			/* Remove sticky bit by reading it once */
+ 			tfa_get_noclk(tfa);

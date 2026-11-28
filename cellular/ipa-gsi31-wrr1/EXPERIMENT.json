@@ -1,0 +1,10 @@
+{
+  "state": "unverified candidate, not loaded",
+  "change": "IPA v3.1 only: initialize non-command GSI WRR weight to 1; command remains 15. Baseline DMA and BEI unchanged.",
+  "rationale": "Vendor GSI API low_weight documentation requires >=1, vendor uses 1 for non-command. Live mainline register data channels=0, command=15. Both first-only data transfers and continuing command transfers observed; causality still unproven.",
+  "primary_sources": [
+    "https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/sagit-o-oss/include/linux/msm_gsi.h",
+    "https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/sagit-o-oss/drivers/platform/msm/ipa/ipa_v3/ipa_dp.c"
+  ],
+  "preservation": "External module only. Original module tree, boot and userspace retained."
+}

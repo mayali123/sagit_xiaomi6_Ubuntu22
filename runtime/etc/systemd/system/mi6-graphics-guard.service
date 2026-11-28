@@ -1,0 +1,9 @@
+[Unit]
+Description=Select validated Xiaomi Mi6 graphics before GDM
+Before=gdm.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mi6-graphics-guard
+RemainAfterExit=yes

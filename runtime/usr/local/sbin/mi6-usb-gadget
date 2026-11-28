@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+tr '\000' '\n' < /sys/firmware/devicetree/base/compatible | grep -qx 'xiaomi,sagit'
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+G=/sys/kernel/config/usb_gadget/mi6
+mkdir -p "$G"
+# Repeated service starts must not reconfigure a bound gadget.
+if [ -s "$G/UDC" ] && [ -n "$(cat "$G/UDC")" ]; then exit 0; fi
+printf '0x18d1' > "$G/idVendor"
+printf '0xd001' > "$G/idProduct"
+printf '0x0200' > "$G/bcdUSB"
+printf '0x0100' > "$G/bcdDevice"
+mkdir -p "$G/strings/0x409"
+printf 'xiaomi-sagit-ubuntu22' > "$G/strings/0x409/serialnumber"
+printf 'Xiaomi' > "$G/strings/0x409/manufacturer"
+printf 'Mi 6 Ubuntu 22.04 USB network' > "$G/strings/0x409/product"
+mkdir -p "$G/configs/c.1/strings/0x409"
+printf 'RNDIS' > "$G/configs/c.1/strings/0x409/configuration"
+printf '500' > "$G/configs/c.1/MaxPower"
+mkdir -p "$G/functions/rndis.usb0"
+printf '02:06:00:00:00:01' > "$G/functions/rndis.usb0/dev_addr"
+printf '02:06:00:00:00:02' > "$G/functions/rndis.usb0/host_addr"
+[ -L "$G/configs/c.1/rndis.usb0" ] || ln -s "$G/functions/rndis.usb0" "$G/configs/c.1/rndis.usb0"
+printf '1' > "$G/os_desc/use"
+printf '0xcd' > "$G/os_desc/b_vendor_code"
+printf 'MSFT100' > "$G/os_desc/qw_sign"
+printf 'RNDIS' > "$G/functions/rndis.usb0/os_desc/interface.rndis/compatible_id"
+printf '5162001' > "$G/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id"
+[ -L "$G/os_desc/c.1" ] || ln -s "$G/configs/c.1" "$G/os_desc/c.1"
+for i in $(seq 1 20); do
+    for p in /sys/class/udc/*; do
+        [ -e "$p" ] || continue
+        basename "$p" > "$G/UDC"
+        exit 0
+    done
+    sleep 1
+done
+echo 'No sagit USB device controller appeared' >&2
+exit 1

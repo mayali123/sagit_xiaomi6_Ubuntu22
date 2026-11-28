@@ -1,0 +1,62 @@
+{
+  "kernel_release": "6.0.0-mi6-suspend1",
+  "kernel_notes_sha256": "07b9c0a4cbeffb3bfd7997e6cdcdced38920eb6daeabada21ac93a0ae378eb62",
+  "accepted_build_inputs": {
+    ".config": "21415a50dead696c80c232b96c7adcaeedb53541bfbf7f75b6e342c787d849b3",
+    "Module.symvers": "6ae394f66ad3e1c56e0325f3dbb3f29583347a4ad9d581a0b844608d3b93ede9",
+    "include/generated/utsrelease.h": "eeb9d98a219ec3be895ac4b0dcb5b500d54035388f9692807cd00e72137f4cb8"
+  },
+  "prepare": {
+    "patches_sha256": {
+      "0009": "e63ece213aa4c4bc4ee81ba1452eec4eaa6dd68abfe08050ed1bf727cca62c9d",
+      "0010": "5893f3c0a66acbd7100f5a69240b9d2679095265033db2f6e1e5dbb92490903c",
+      "0011": "f809293be24de7354951ee2da909a2541947ff46bf1cdcad30841e640458c692",
+      "0012": "f381703a8757e091bbba756e6c77282eaf8596b532506e339b2d5a63ef9549a4"
+    },
+    "original_source_unchanged": true,
+    "kernel_release_unchanged": true,
+    "must_rebuild_together": [
+      "ath10k_core.ko",
+      "ath10k_snoc.ko"
+    ],
+    "source_files_sha256": {
+      "htt.h": "0c436325d65ee79428f6dc4bed0c2ad2469a79b50932060580d4cbad5ccba472",
+      "htt_rx.c": "17b8fa33e631fcf219fb08d277332361a1a886fba303b1d1d3918bac6e84fefb",
+      "core.c": "d7442e44f069450fbc928b970be5ce4bf047427829095eebfc884d268664695a",
+      "hw.h": "b41b7ada5584fd8d3c34a371b69eb6953de434514cd8e0d126bc68024fa6ed0f",
+      "mac.c": "33afe475226abbc31be188635de8bea587b02aa4d3d679e9e7cce13e70fd7b19",
+      "core.h": "04cf1f907ef3471452a4335e1859b6b31f41cff433f8e916efcf5f7fa1f47957"
+    },
+    "parent_candidate": "ubuntu22-sagit-ath10k-pmf-20261114",
+    "reason": "Repeated station reauthentication timed out after radio off/on despite valid credentials and power-save disabled",
+    "new_patches": [
+      {
+        "file": "0013-ath10k-skip-pending-station-down.patch",
+        "sha256": "eda40f89fb047c8da44ead342a97bd6195752c592a6b51fd4ad66d57aa9acb48",
+        "upstream": "https://lore-kernel.gnuweeb.org/linux-wireless/20261016-ath10k-series-v1-send-v1-2-c847697b3558@nagashi.ma/"
+      },
+      {
+        "file": "0014-ath10k-down-never-up-station.patch",
+        "sha256": "cce1f33d3d6984968f3e151341c5e6ecd9837ec69af53b290056b3fdbd9729b9",
+        "upstream": "https://lore-kernel.gnuweeb.org/linux-wireless/20261016-ath10k-series-v1-send-v1-3-c847697b3558@nagashi.ma/"
+      }
+    ]
+  },
+  "shared_structure_changed_requires_pair": true,
+  "modules": {
+    "ath10k_core.ko": {
+      "sha256": "63f0a486b8b6286df0134f8aafb020fb57229ff7e7a17f00dc1cf3942761176b",
+      "bytes": 560784,
+      "vermagic": "6.0.0-mi6-suspend1 SMP preempt mod_unload modversions aarch64",
+      "matched_import_crcs": 190,
+      "build_id": "78f9026694ea242ec23b8e50c5d3229c5651fece"
+    },
+    "ath10k_snoc.ko": {
+      "sha256": "ecdc4f6d460500b2f7dde09957f865d03118545ee2e9d14854cfd1c126a48f6c",
+      "bytes": 74312,
+      "vermagic": "6.0.0-mi6-suspend1 SMP preempt mod_unload modversions aarch64",
+      "matched_import_crcs": 127,
+      "build_id": "cadc90881a42faeea596801ff0a66492280ddf1a"
+    }
+  }
+}

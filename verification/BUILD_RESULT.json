@@ -1,0 +1,13 @@
+{
+  "kernel_release": "6.0.0-mi6-suspend1-r7local",
+  "compiler": "aarch64-alpine-linux-musl-gcc (Alpine 15.2.0) 15.2.0",
+  "config_sha256": "21415a50dead696c80c232b96c7adcaeedb53541bfbf7f75b6e342c787d849b3",
+  "image_gz_sha256": "0cbb80aed4b4b7aea62e561db403563853e79bf76228023c38100f16efd3727a",
+  "device_tree_sha256": "4cec8d8cd9540de4f03ad160e45e4eb82dbb4f622763fd609e586b559be7dca7",
+  "module_symvers_sha256": "6ae394f66ad3e1c56e0325f3dbb3f29583347a4ad9d581a0b844608d3b93ede9",
+  "kernel_notes_sha256": "2d0ac3decc5a62c0db9f541eb79343660a594ac830347216f1fc046e7f197588",
+  "kernel_build_id": "58a44b5cb4aa1fc3ae6fa5ba43cf98472537892a",
+  "msm_build_id": "9b07758b9c9e82564de1e43ec85a05e055e08ff8",
+  "ipa_external_sha256": "f5a545e19d28331bc52d3ed18e9eb6f860e967b7537f6b38ab7b051b861fb78a",
+  "staged_modules": 284
+}

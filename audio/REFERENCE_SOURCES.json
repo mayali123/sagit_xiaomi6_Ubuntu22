@@ -1,0 +1,56 @@
+{
+  "lineage-mixer_paths_tasha.xml": {
+    "url": "https://raw.githubusercontent.com/LineageOS/android_device_xiaomi_sagit/lineage-22.2/configs/audio/mixer_paths_tasha.xml",
+    "sha256": "c59c3fd89a1f59e252065c58d61886b3c2a845c909adc3a95e9f1654c5ec9215",
+    "bytes": 140780
+  },
+  "stock-sagit.dtsi": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/arch/arm/boot/dts/qcom/sagit-msm8998.dtsi",
+    "error": "HTTP Error 404: Not Found"
+  },
+  "sagit-msm8998-mtp.dtsi": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/arch/arm/boot/dts/qcom/sagit-msm8998-mtp.dtsi",
+    "sha256": "88b71a78ceeaf4506be2aab9c3b8d03095b6d7da636a3837a34ef907f94c890d",
+    "bytes": 28098
+  },
+  "sagit-msm8998-mtp.dts": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/arch/arm/boot/dts/qcom/sagit-msm8998-mtp.dts",
+    "sha256": "490c22a5ccfbfa72fdd0b34c3a3c11afa9c6c858f9010e912f436c086ec473b6",
+    "bytes": 1011
+  },
+  "tfa98xx_aac.cnt": {
+    "url": "https://raw.githubusercontent.com/TheMuppets/proprietary_vendor_xiaomi_sagit/f73f45fdeaf787a17aede8f77f2608c6dacdb786/proprietary/vendor/firmware/tfa98xx_aac.cnt",
+    "sha256": "f812d934678e9873c06d5d9f25c8135a1f651569b58657a851915ffefb54157e",
+    "bytes": 22937
+  },
+  "tfa98xx_ssi.cnt": {
+    "url": "https://raw.githubusercontent.com/TheMuppets/proprietary_vendor_xiaomi_sagit/f73f45fdeaf787a17aede8f77f2608c6dacdb786/proprietary/vendor/firmware/tfa98xx_ssi.cnt",
+    "sha256": "9e4dea83ef79149127e1687d4f45ba7edd0b1f1bade500270ea562ca3c1258b8",
+    "bytes": 22943
+  },
+  "stock-tfa98xx.c": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/sound/soc/codecs/tfa98xx/tfa98xx.c",
+    "sha256": "71a519343ff775ec6d3843d6c075b0cc099d49320b7c5171f91b5737521a8b7b",
+    "bytes": 99268
+  },
+  "stock-msm8998-pinctrl.dtsi": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/arch/arm/boot/dts/qcom/msm8998-pinctrl.dtsi",
+    "sha256": "d2ac699eaf4b49713d68fd2244a046e533c293f18d68b14b565cdc644b8bb202",
+    "bytes": 67544
+  },
+  "stock-tfa9888_init.c": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/sound/soc/codecs/tfa98xx/tfa9888_init.c",
+    "sha256": "cc4bbe846befc511b4e7a1427851e20a53186d7e0c38471c7a32f53801ff8ae2",
+    "bytes": 7765
+  },
+  "stock-tfa_dsp.c": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/sound/soc/codecs/tfa98xx/tfa_dsp.c",
+    "sha256": "2ed88b7227b1d4c2a15dc251ca1bcbf9f267fe0c67127abaf4f689e322aa222f",
+    "bytes": 93618
+  },
+  "stock-tfa_container.c": {
+    "url": "https://raw.githubusercontent.com/MiCode/Xiaomi_Kernel_OpenSource/5853fcdbec23aa0ea3be20bc7739581e0285eff0/sound/soc/codecs/tfa98xx/tfa_container.c",
+    "sha256": "ebcf561453095577e19952f5a27823ad7d7c601de435c755f4e1df2cf14be0f8",
+    "bytes": 69507
+  }
+}

@@ -1,0 +1,7 @@
+/out/
+/build/
+/rootfs/
+*.img
+*.simg
+*.tar.zst
+__pycache__/
