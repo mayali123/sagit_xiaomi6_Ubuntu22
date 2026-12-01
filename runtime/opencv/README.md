@@ -8,7 +8,9 @@ python3 -c 'import cv2; c=cv2.VideoCapture(0); ok,f=c.read(); print(f.shape if o
 ```
 
 A successful capture prints `(1008, 754, 3)`. The desktop Camera app takes the
-capture lock while it is open. Closing it lets the preview service resume.
+capture lock while it is open. On handoff the capture helper drains its pipe
+and stops the physical stream. The preview service keeps its loopback output
+open so existing OpenCV readers can resume when the app releases the camera.
 
 ## Build and deployment
 

@@ -27,6 +27,15 @@ def stop(process):
             process.wait()
 
 
+def stop_capture(process):
+    # Keep draining stdout so the helper can reach its quit command and
+    # perform STREAMOFF even when a frame is already being written.
+    try:
+        process.communicate(input=b'q', timeout=5)
+    except subprocess.TimeoutExpired:
+        stop(process)
+
+
 def desktop_requested(desktop_lock):
     try:
         fcntl.flock(desktop_lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -36,11 +45,7 @@ def desktop_requested(desktop_lock):
     return False
 
 
-def stream(desktop_lock):
-    virtual = Path('/sys/devices/virtual/video4linux/video0/name')
-    if not virtual.is_file() or virtual.read_text().strip() != 'Mi6-OpenCV':
-        raise SystemExit('Configure the Mi6-OpenCV loopback as /dev/video0 first.')
-
+def stream(desktop_lock, output):
     sensors = re.findall(r'^- entity \d+: (imx386 \d+-001a) \(', media('-p'), re.M)
     if len(sensors) != 1:
         raise SystemExit('Expected one IMX386 sensor in the media graph.')
@@ -63,33 +68,42 @@ def stream(desktop_lock):
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
     ) as camera:
         try:
-            with subprocess.Popen(
-                ['ffmpeg', '-loglevel', 'error', '-nostdin', '-filter_threads', '1',
-                 '-f', 'rawvideo',
-                 '-pixel_format', 'rgb24', '-video_size', '754x1008',
-                 '-framerate', '10', '-i', 'pipe:0', '-an', '-pix_fmt', 'yuyv422',
-                 '-f', 'v4l2', '/dev/video0'],
-                stdin=subprocess.PIPE,
-            ) as writer:
-                try:
-                    while not desktop_requested(desktop_lock):
-                        header = camera.stdout.read(28)
-                        if len(header) != 28:
-                            raise SystemExit('The IMX386 capture program stopped.')
-                        magic, kind, width, height, size, _, _ = struct.unpack('<4s6I', header)
-                        if (magic, kind, width, height, size) != FRAME_FORMAT:
-                            raise SystemExit('Unexpected IMX386 preview frame format.')
-                        pixels = camera.stdout.read(size)
-                        if len(pixels) != size:
-                            raise SystemExit('Incomplete IMX386 preview frame.')
-                        writer.stdin.write(pixels)
-                finally:
-                    stop(writer)
+            while not desktop_requested(desktop_lock):
+                header = camera.stdout.read(28)
+                if len(header) != 28:
+                    raise SystemExit('The IMX386 capture program stopped.')
+                magic, kind, width, height, size, _, _ = struct.unpack('<4s6I', header)
+                if (magic, kind, width, height, size) != FRAME_FORMAT:
+                    raise SystemExit('Unexpected IMX386 preview frame format.')
+                pixels = camera.stdout.read(size)
+                if len(pixels) != size:
+                    raise SystemExit('Incomplete IMX386 preview frame.')
+                output.write(pixels)
         finally:
-            stop(camera)
+            stop_capture(camera)
 
 
 def main():
+    virtual = Path('/sys/devices/virtual/video4linux/video0/name')
+    if not virtual.is_file() or virtual.read_text().strip() != 'Mi6-OpenCV':
+        raise SystemExit('Configure the Mi6-OpenCV loopback as /dev/video0 first.')
+
+    # Reopening the loopback output while a consumer still holds the capture
+    # side can fail with exclusive_caps. Only the physical camera is handed off.
+    with subprocess.Popen(
+        ['ffmpeg', '-loglevel', 'error', '-nostdin', '-filter_threads', '1',
+         '-f', 'rawvideo', '-pixel_format', 'rgb24', '-video_size', '754x1008',
+         '-framerate', '10', '-i', 'pipe:0', '-an', '-pix_fmt', 'yuyv422',
+         '-f', 'v4l2', '/dev/video0'],
+        stdin=subprocess.PIPE,
+    ) as writer:
+        try:
+            serve(writer.stdin)
+        finally:
+            stop(writer)
+
+
+def serve(output):
     with (LOCK_DIR / 'desktop.lock').open('rb') as desktop_lock, (
         LOCK_DIR / 'capture.lock'
     ).open('rb') as capture_lock:
@@ -104,7 +118,7 @@ def main():
                 continue
             try:
                 if not desktop_requested(desktop_lock):
-                    stream(desktop_lock)
+                    stream(desktop_lock, output)
             finally:
                 fcntl.flock(capture_lock, fcntl.LOCK_UN)
 
