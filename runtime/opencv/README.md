@@ -28,7 +28,13 @@ app. The sample command uses the Ubuntu `python3-opencv` package.
   the locks and `mi6-opencv-camera.service` in `/etc/systemd/system/`.
 - Install `mi6-camera-launch` in `/usr/local/bin/` and set the desktop
   Camera entry to `Exec=/usr/local/bin/mi6-camera-launch`.
+- Install `20-cold-start.conf` in
+  `/etc/systemd/system/mi6-opencv-camera.service.d/`.
 - Enable `mi6-opencv-camera.service` and reboot.
+
+The preview starts at about 16 seconds of system uptime. This avoids the
+initial frame timeout seen when the camera nodes appear early in boot.
+A restart after that point starts the preview immediately.
 
 If using an initramfs with CAMSS, include the loopback module and its modprobe
 configuration there as well.
