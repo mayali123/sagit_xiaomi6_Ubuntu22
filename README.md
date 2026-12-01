@@ -17,6 +17,7 @@
 - USB RNDIS 网络、SSH 和文件传输。
 - USB OTG 及 CDC ACM、CH340、CP210x、FTDI 串口驱动。
 - 后置 IMX386 预览、自动对焦和 JPEG 拍照。
+- 配套镜像支持用 `cv2.VideoCapture(0)` 读取后摄。见 [OpenCV 部署说明](runtime/opencv/README.md)。
 - 加速度计、陀螺仪、实时数据显示和自动旋转。
 - 扬声器播放、麦克风录音与回放。
 - 4G 数据上网，重编版已验证 IPA 绑定。

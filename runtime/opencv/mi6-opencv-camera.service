@@ -1,0 +1,17 @@
+[Unit]
+Description=Mi 6 rear IMX386 V4L2 preview
+Requires=mi6-camera-drivers.service
+After=mi6-camera-drivers.service systemd-tmpfiles-setup.service
+StartLimitIntervalSec=0
+
+[Service]
+User=sagit
+SupplementaryGroups=video
+ExecStart=/usr/bin/python3 /usr/local/lib/mi6-camera/mi6-opencv-feed.py
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

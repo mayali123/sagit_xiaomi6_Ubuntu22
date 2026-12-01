@@ -17,6 +17,7 @@ Linux 6.0 kernel, device tree, driver sources and build tools for the Xiaomi Mi 
 - USB RNDIS networking, SSH and file transfer.
 - USB OTG and CDC ACM, CH340, CP210x and FTDI serial drivers.
 - Rear IMX386 camera preview, autofocus and JPEG capture.
+- The matching image exposes the rear preview through `cv2.VideoCapture(0)`. See [OpenCV setup](runtime/opencv/README.md).
 - Accelerometer, gyroscope, live sensor display and automatic screen rotation.
 - Speaker playback, microphone recording and playback of recordings.
 - 4G mobile data on the R7 development system. IPA driver binding has been verified with the rebuilt kernel.

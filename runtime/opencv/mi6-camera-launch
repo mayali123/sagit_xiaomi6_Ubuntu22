@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+locks=/run/mi6-opencv-camera
+exec flock --exclusive "$locks/desktop.lock" \
+    flock --exclusive --timeout 10 "$locks/capture.lock" \
+    /usr/bin/python3 /usr/local/lib/mi6-camera/mi6-camera.py "$@"
