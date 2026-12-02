@@ -105,7 +105,7 @@ da5a2315b0ee83f9d12c33eaa1d1debd234a91493f19c8913c3bb26a2d5a6f1e  ./cellular/ipa
 1a6339e05437e79c6f61e2b75186ed807162d6757cb4ba6dfe43f929dce16ff8  ./external/imx386/SEMCO_REGISTERS.json
 8132dd1cc47258fbd92cb379db47d40190cbe7d1aead7d037de44bf5fbfef0cb  ./external/imx386/ak7371.c
 6eb0d01dd54d36c8d881468ca2b2d45d866b0b45021f403413df252b65c18d94  ./external/imx386/cci-compat.h
-ba88613b8053367e89aca25564a06b7d7994655ba21efbb2e9fd16de1b6fea03  ./external/imx386/imx386.c
+f50fd22f8a0c7d18f8768db843078d537118fbd3daedc015229a4fe76c716718  ./external/imx386/imx386.c
 84b5e17ed4ed9f4141c13e216234a60ee9d465183c5ccd4baf7c7e2e0e4cec8e  ./external/imx386/tables.h
 f6b78c087c3ebdf0f3c13415070dd480a3f35d8fc76f3d02180a407c1c812f79  ./imu/driver/COPYING
 18542e64ae6c495f334f31af3124bbbad998441d9a846200899fbd8b20e19872  ./imu/driver/Makefile
@@ -78224,13 +78224,14 @@ cb7bc2279010015d355b8f3f2e8f53c5b8f4c423311fc403525e8aca2d5c6e83  ./external/v4l
 8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  ./external/v4l2loopback/COPYING
 334c2799ce918caf0842c8f6816e2364ba714ad0a119691ca150419ff0ffcf40  ./external/v4l2loopback/Makefile
 717994be2ad4588d462d075afceac993e0fbe44b9aae477ad716fb2f94fd55b9  ./external/v4l2loopback/UPSTREAM.md
-7e4c91e6d63dacba04fccadc9076a959a0c1e3dcc3bd280ade637db5ea2b90a1  ./external/v4l2loopback/v4l2loopback.c
+07af02fabdd01df535c750987c40a60fb3cc1962e8687de7b202eb1bc3ed4c20  ./external/v4l2loopback/v4l2loopback.c
 5a5e0d62595f84b0b9821fcedd7c1a7fec390d2ece9ffd72217f5eb2818afd47  ./external/v4l2loopback/v4l2loopback_formats.h
 5388e08d5f2392452e35d3b7f4de44e37d159793cd1d5cb7cfc84b1b60254e4d  ./runtime/opencv/capture.c
+b752a2d7e5ea4a2a4cd39d8e1f7872f65796439b738c5173e0628e80e03102da  ./runtime/opencv/loopback-output.c
 8e6e8fe78c00c1638145c200b748493b5e2bc2bcaccf9839aa57ba82a96ec7cb  ./runtime/opencv/mi6-camera-launch
 b3bf2bd591c05c9ced22239243da5cb4df3286afc06d3168b56090e158bd01e1  ./runtime/opencv/mi6-opencv-camera-tmpfiles.conf
 1c07cc57eb2f76ba1fc44b68ab571dbe2e5f44d2061afbdc9c2b3159ffb58e1c  ./runtime/opencv/mi6-opencv-camera.conf
 f157cd65fd02fd94afb6c5578ea84ae23bfdd2bedd0290ebc7ddfb0798c2b322  ./runtime/opencv/mi6-opencv-camera.service
 3001580ad27e844caf3f83b0e1232faae466f0f33c8aed3b33b0f4365a21de9c  ./runtime/opencv/20-cold-start.conf
-bc5a600d324ee703f80cf212a6e07fcef4b4cccf6a6fac2c7e9b0609dfaed7de  ./runtime/opencv/README.md
-5db478c92efab2f987cba9be759f8f2acc34f3062022755164335deb52904fbb  ./runtime/opencv/mi6-opencv-feed.py
+de7488d07ce2f949ba56b7cc19ea93800a7709327b6f7539b581ab2041efc9e0  ./runtime/opencv/README.md
+766a3f060b49426c7b31d8ace0465e90e15cbe288ebf3c54f6ca399872f1052f  ./runtime/opencv/mi6-opencv-feed.py

@@ -378,21 +378,34 @@ error_free_hdlr:
 	return ret;
 }
 
+static int imx386_program_mode(struct imx386 *imx386)
+{
+	const struct imx386_mode *mode = imx386->mode;
+	int ret = 0;
+
+	cci_multi_reg_write(imx386->regmap, imx386_init_regs,
+			    ARRAY_SIZE(imx386_init_regs), &ret);
+	cci_multi_reg_write(imx386->regmap, mode->regs, mode->num_regs, &ret);
+	return ret;
+}
+
 static int imx386_enable_streams(struct v4l2_subdev *sd,
 				 struct v4l2_subdev_state *state, u32 pad,
 				 u64 streams_mask)
 {
 	struct imx386 *imx386 = to_imx386(sd);
-	const struct imx386_mode *mode = imx386->mode;
 	int ret;
 
 	ret = pm_runtime_resume_and_get(imx386->dev);
 	if (ret)
 		return ret;
 
-	cci_multi_reg_write(imx386->regmap, imx386_init_regs,
-			    ARRAY_SIZE(imx386_init_regs), &ret);
-	cci_multi_reg_write(imx386->regmap, mode->regs, mode->num_regs, &ret);
+	ret = imx386_program_mode(imx386);
+	/* CCI resets its queue after a timeout. Retry the standby register
+	 * tables once while the sensor and the media pipeline stay powered.
+	 */
+	if (ret == -ETIMEDOUT)
+		ret = imx386_program_mode(imx386);
 	if (ret)
 		goto error;
 

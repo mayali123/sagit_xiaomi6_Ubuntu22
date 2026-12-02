@@ -373,6 +373,7 @@ struct v4l2_loopback_device {
 
 	/* sync stuff */
 	atomic_t open_count;
+	atomic_t capture_readers;
 
 	int ready_for_capture; /* set to true when at least one writer opened
 			       * device and negotiated format */
@@ -397,6 +398,7 @@ enum opener_type {
 /* struct keeping state and type of opener */
 struct v4l2_loopback_opener {
 	enum opener_type type;
+	bool capture_active;
 	int read_position; /* number of last processed frame + 1 or
 			    * write_position - 1 if reader went out of sync */
 	unsigned int reread_count;
@@ -556,6 +558,19 @@ static ssize_t attr_show_buffers(struct device *cd,
 
 static DEVICE_ATTR(buffers, S_IRUGO, attr_show_buffers, NULL);
 
+static ssize_t capture_readers_show(struct device *cd,
+				    struct device_attribute *attr, char *buf)
+{
+	struct v4l2_loopback_device *dev = v4l2loopback_cd2dev(cd);
+
+	if (!dev)
+		return -ENODEV;
+
+	return sysfs_emit(buf, "%d\n", atomic_read(&dev->capture_readers));
+}
+
+static DEVICE_ATTR_RO(capture_readers);
+
 static ssize_t attr_show_maxopeners(struct device *cd,
 				    struct device_attribute *attr, char *buf)
 {
@@ -605,6 +620,7 @@ static void v4l2loopback_remove_sysfs(struct video_device *vdev)
 		V4L2_SYSFS_DESTROY(format);
 		V4L2_SYSFS_DESTROY(buffers);
 		V4L2_SYSFS_DESTROY(max_openers);
+		V4L2_SYSFS_DESTROY(capture_readers);
 		/* ... */
 	}
 }
@@ -623,6 +639,7 @@ static void v4l2loopback_create_sysfs(struct video_device *vdev)
 		V4L2_SYSFS_CREATE(format);
 		V4L2_SYSFS_CREATE(buffers);
 		V4L2_SYSFS_CREATE(max_openers);
+		V4L2_SYSFS_CREATE(capture_readers);
 		/* ... */
 	} while (0);
 
@@ -1452,7 +1469,10 @@ static int vidioc_reqbufs(struct file *file, void *fh,
 		return 0;
 	}
 
-	init_buffers(dev);
+	/* The shared buffers are initialized when the producer allocates
+	 * them. A reader requesting or releasing mappings must not reset
+	 * buffer metadata while another reader is streaming.
+	 */
 	switch (b->memory) {
 	case V4L2_MEMORY_MMAP:
 		/* do nothing here, buffers are always allocated*/
@@ -1716,6 +1736,24 @@ static int vidioc_dqbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 
 /* ------------- STREAMING ------------------- */
 
+static void set_capture_active(struct v4l2_loopback_device *dev,
+			       struct v4l2_loopback_opener *opener, bool active)
+{
+	spin_lock_bh(&dev->lock);
+	if (opener->capture_active != active) {
+		opener->capture_active = active;
+		if (active) {
+			/* A new stream waits for frames from the current session. */
+			opener->read_position = dev->write_position;
+			opener->reread_count = dev->reread_count;
+			atomic_inc(&dev->capture_readers);
+		} else {
+			atomic_dec(&dev->capture_readers);
+		}
+	}
+	spin_unlock_bh(&dev->lock);
+}
+
 /* start streaming
  * called on VIDIOC_STREAMON
  */
@@ -1738,11 +1776,13 @@ static int vidioc_streamon(struct file *file, void *fh, enum v4l2_buf_type type)
 				return ret;
 			dev->ready_for_capture = 1;
 		}
+		set_capture_active(dev, opener, false);
 		return 0;
 	case V4L2_BUF_TYPE_VIDEO_CAPTURE:
-		opener->type = READER;
 		if (!dev->ready_for_capture)
 			return -EIO;
+		opener->type = READER;
+		set_capture_active(dev, opener, true);
 		return 0;
 	default:
 		return -EINVAL;
@@ -1758,6 +1798,9 @@ static int vidioc_streamoff(struct file *file, void *fh,
 {
 	MARK();
 	dprintk("%d\n", type);
+	if (type == V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		set_capture_active(v4l2loopback_getdevice(file), fh_to_opener(fh),
+				   false);
 	return 0;
 }
 
@@ -1989,6 +2032,7 @@ static int v4l2_loopback_close(struct file *file)
 	if (WRITER == opener->type)
 		iswriter = 1;
 
+	set_capture_active(dev, opener, false);
 	atomic_dec(&dev->open_count);
 	if (dev->open_count.counter == 0) {
 		del_timer_sync(&dev->sustain_timer);
@@ -2017,6 +2061,9 @@ static ssize_t v4l2_loopback_read(struct file *file, char __user *buf,
 
 	dev = v4l2loopback_getdevice(file);
 
+	if (!dev->ready_for_capture)
+		return -EIO;
+	set_capture_active(dev, fh_to_opener(file->private_data), true);
 	read_index = get_capture_buffer(file);
 	if (read_index < 0)
 		return read_index;
@@ -2350,6 +2397,7 @@ static int v4l2_loopback_init(struct v4l2_loopback_device *dev, int nr)
 	}
 	memset(dev->bufpos2index, 0, sizeof(dev->bufpos2index));
 	atomic_set(&dev->open_count, 0);
+	atomic_set(&dev->capture_readers, 0);
 	dev->ready_for_capture = 0;
 	dev->ready_for_output = 1;
 	dev->announce_all_caps = (!exclusive_caps[nr]);

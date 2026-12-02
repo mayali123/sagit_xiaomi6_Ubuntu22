@@ -7,20 +7,29 @@ The Xiaomi Mi 6 release exposes the color preview from the rear IMX386 as
 python3 -c 'import cv2; c=cv2.VideoCapture(0); ok,f=c.read(); print(f.shape if ok else "Camera read failed"); c.release()'
 ```
 
-A successful capture prints `(1008, 754, 3)`. The desktop Camera app takes the
-capture lock while it is open. On handoff the capture helper drains its pipe
-and stops the physical stream. The preview service keeps its loopback output
-open so existing OpenCV readers can resume when the app releases the camera.
+A successful capture prints `(1008, 754, 3)`. The preview service prepares
+the virtual device at boot. The loopback driver counts active capture
+streams, so IMX386 starts when an application requests frames and returns
+to runtime suspend shortly after the last reader stops. A new stream waits
+for fresh frames. The desktop Camera app takes the capture lock while it is
+open. The preview service keeps the loopback output open during the handoff
+so existing OpenCV readers can resume when the app releases the camera.
 
 ## Build and deployment
 
-Build [v4l2loopback](../../external/v4l2loopback) against the build tree and
+Build the [bundled v4l2loopback module](../../external/v4l2loopback) against the build tree and
 `Module.symvers` of the running R7 kernel. Install it under
 `/lib/modules/<release>/updates/mi6-opencv/`, then run `depmod -a <release>`.
 
-On ARM64 Ubuntu, build the capture helper with
-`gcc -O2 -Wall capture.c -o mi6-camera-capture -lm`. Install it and
-`mi6-opencv-feed.py` under `/usr/local/lib/mi6-camera/`. The runtime depends
+Build the two helpers on ARM64 Ubuntu.
+
+```sh
+gcc -O2 -Wall capture.c -o mi6-camera-capture -lm
+gcc -O2 -Wall loopback-output.c -o mi6-opencv-output
+```
+
+Install both helpers and `mi6-opencv-feed.py` under
+`/usr/local/lib/mi6-camera/`. The runtime depends
 on `ffmpeg`, `v4l-utils`, and the original rear camera drivers and desktop
 app. The sample command uses the Ubuntu `python3-opencv` package.
 
@@ -34,9 +43,9 @@ app. The sample command uses the Ubuntu `python3-opencv` package.
   `/etc/systemd/system/mi6-opencv-camera.service.d/`.
 - Enable `mi6-opencv-camera.service` and reboot.
 
-The preview starts at about 16 seconds of system uptime. This avoids the
-initial frame timeout seen when the camera nodes appear early in boot.
-A restart after that point starts the preview immediately.
+The virtual device becomes ready at about 16 seconds of system uptime.
+This preserves the delay that avoids the cold-boot first-frame timeout.
+A service restart after that point prepares the virtual device immediately.
 
 If using an initramfs with CAMSS, include the loopback module and its modprobe
 configuration there as well.
