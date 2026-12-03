@@ -249,6 +249,7 @@ enum frs_typec_current {
 #define TCPM_RESET_EVENT	BIT(2)
 #define TCPM_FRS_EVENT		BIT(3)
 #define TCPM_SOURCING_VBUS	BIT(4)
+#define TCPM_PORT_ERROR		BIT(5)
 
 #define LOG_BUFFER_ENTRIES	1024
 #define LOG_BUFFER_ENTRY_SIZE	128
@@ -354,6 +355,9 @@ struct tcpm_port {
 
 	enum pd_msg_request queued_message;
 
+	bool prefer_sink_host;
+	bool sink_host_swap_attempted;
+	unsigned int max_pd_rev;
 	enum tcpm_state enter_state;
 	enum tcpm_state prev_state;
 	enum tcpm_state state;
@@ -782,11 +786,11 @@ static void tcpm_debugfs_exit(const struct tcpm_port *port) { }
 
 #endif
 
-static void tcpm_set_cc(struct tcpm_port *port, enum typec_cc_status cc)
+static int tcpm_set_cc(struct tcpm_port *port, enum typec_cc_status cc)
 {
 	tcpm_log(port, "cc:=%d", cc);
 	port->cc_req = cc;
-	port->tcpc->set_cc(port->tcpc, cc);
+	return port->tcpc->set_cc(port->tcpc, cc);
 }
 
 static int tcpm_enable_auto_vbus_discharge(struct tcpm_port *port, bool enable)
@@ -2448,8 +2452,7 @@ static void tcpm_pd_data_request(struct tcpm_port *port,
 			break;
 		}
 
-		if (rev < PD_MAX_REV)
-			port->negotiated_rev = rev;
+		port->negotiated_rev = min_t(unsigned int, rev, port->max_pd_rev);
 
 		if (port->pwr_role == TYPEC_SOURCE) {
 			if (port->ams == GET_SOURCE_CAPABILITIES)
@@ -2500,8 +2503,7 @@ static void tcpm_pd_data_request(struct tcpm_port *port,
 			break;
 		}
 
-		if (rev < PD_MAX_REV)
-			port->negotiated_rev = rev;
+		port->negotiated_rev = min_t(unsigned int, rev, port->max_pd_rev);
 
 		if (port->pwr_role != TYPEC_SOURCE || cnt != 1) {
 			tcpm_pd_handle_msg(port,
@@ -3156,7 +3158,8 @@ static int tcpm_pd_select_pdo(struct tcpm_port *port, int *sink_pdo,
 			min_src_mv = pdo_min_voltage(pdo);
 			break;
 		case PDO_TYPE_APDO:
-			if (pdo_apdo_type(pdo) == APDO_TYPE_PPS) {
+			if (port->max_pd_rev >= PD_REV30 &&
+			    pdo_apdo_type(pdo) == APDO_TYPE_PPS) {
 				port->pps_data.supported = true;
 				port->usb_type =
 					POWER_SUPPLY_USB_TYPE_PD_PPS;
@@ -3718,6 +3721,7 @@ static void tcpm_reset_port(struct tcpm_port *port)
 	tcpm_unregister_altmodes(port);
 	tcpm_typec_disconnect(port);
 	port->attached = false;
+	port->sink_host_swap_attempted = false;
 	port->pd_capable = false;
 	port->pps_data.supported = false;
 	tcpm_set_partner_usb_comm_capable(port, false);
@@ -3999,7 +4003,7 @@ static void run_state_machine(struct tcpm_port *port)
 		typec_set_pwr_opmode(port->typec_port, opmode);
 		port->pwr_opmode = TYPEC_PWR_MODE_USB;
 		port->caps_count = 0;
-		port->negotiated_rev = PD_MAX_REV;
+		port->negotiated_rev = port->max_pd_rev;
 		port->message_id = 0;
 		port->rx_msgid = -1;
 		port->explicit_contract = false;
@@ -4234,7 +4238,7 @@ static void run_state_machine(struct tcpm_port *port)
 					      port->cc2 : port->cc1);
 		typec_set_pwr_opmode(port->typec_port, opmode);
 		port->pwr_opmode = TYPEC_PWR_MODE_USB;
-		port->negotiated_rev = PD_MAX_REV;
+		port->negotiated_rev = port->max_pd_rev;
 		port->message_id = 0;
 		port->rx_msgid = -1;
 		port->explicit_contract = false;
@@ -4398,6 +4402,19 @@ static void run_state_machine(struct tcpm_port *port)
 			port->upcoming_state = INVALID_STATE;
 			tcpm_set_state(port, upcoming_state, 0);
 			break;
+		}
+
+		/* Prefer host data while keeping the negotiated external supply. */
+		if (port->prefer_sink_host && !port->sink_host_swap_attempted &&
+		    port->explicit_contract && port->data_role == TYPEC_DEVICE &&
+		    port->nr_source_caps &&
+		    (port->source_caps[0] & (PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)) ==
+		    (PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)) {
+			port->sink_host_swap_attempted = true;
+			port->upcoming_state = DR_SWAP_SEND;
+			if (!tcpm_ams_start(port, DATA_ROLE_SWAP))
+				break;
+			port->upcoming_state = INVALID_STATE;
 		}
 
 		/*
@@ -4662,7 +4679,10 @@ static void run_state_machine(struct tcpm_port *port)
 		 * Prevent vbus discharge circuit from turning on during PR_SWAP
 		 * as this is not a disconnect.
 		 */
-		tcpm_set_vbus(port, false);
+		if (tcpm_set_vbus(port, false)) {
+			tcpm_set_state(port, ERROR_RECOVERY, 0);
+			break;
+		}
 		port->explicit_contract = false;
 		/* allow time for Vbus discharge, must be < tSrcSwapStdby */
 		tcpm_set_state(port, PR_SWAP_SRC_SNK_SOURCE_OFF,
@@ -4702,14 +4722,22 @@ static void run_state_machine(struct tcpm_port *port)
 		 */
 		tcpm_set_auto_vbus_discharge_threshold(port, TYPEC_PWR_MODE_USB,
 						       port->pps_data.active, 0);
-		tcpm_set_charge(port, false);
+		if (tcpm_set_charge(port, false)) {
+			tcpm_set_state(port, ERROR_RECOVERY, 0);
+			break;
+		}
 		tcpm_set_state(port, hard_reset_state(port),
 			       PD_T_PS_SOURCE_OFF);
 		break;
 	case PR_SWAP_SNK_SRC_SOURCE_ON:
 		tcpm_enable_auto_vbus_discharge(port, true);
-		tcpm_set_cc(port, tcpm_rp_cc(port));
-		tcpm_set_vbus(port, true);
+		ret = tcpm_set_cc(port, tcpm_rp_cc(port));
+		if (!ret)
+			ret = tcpm_set_vbus(port, true);
+		if (ret) {
+			tcpm_set_state(port, ERROR_RECOVERY, 0);
+			break;
+		}
 		/*
 		 * allow time VBUS ramp-up, must be < tNewSrc
 		 * Also, this window overlaps with CC debounce as well.
@@ -5375,6 +5403,11 @@ static void tcpm_pd_event_handler(struct kthread_work *work)
 		events = port->pd_events;
 		port->pd_events = 0;
 		spin_unlock(&port->pd_event_lock);
+		if (events & TCPM_PORT_ERROR) {
+			tcpm_set_state(port, ERROR_RECOVERY, 0);
+			spin_lock(&port->pd_event_lock);
+			continue;
+		}
 		if (events & TCPM_RESET_EVENT)
 			_tcpm_pd_hard_reset(port);
 		if (events & TCPM_VBUS_EVENT) {
@@ -5449,6 +5482,15 @@ void tcpm_vbus_change(struct tcpm_port *port)
 	kthread_queue_work(port->wq, &port->event_work);
 }
 EXPORT_SYMBOL_GPL(tcpm_vbus_change);
+
+void tcpm_port_error_recovery(struct tcpm_port *port)
+{
+	spin_lock(&port->pd_event_lock);
+	port->pd_events |= TCPM_PORT_ERROR;
+	spin_unlock(&port->pd_event_lock);
+	kthread_queue_work(port->wq, &port->event_work);
+}
+EXPORT_SYMBOL_GPL(tcpm_port_error_recovery);
 
 void tcpm_pd_hard_reset(struct tcpm_port *port)
 {
@@ -6078,6 +6120,9 @@ static int tcpm_fw_get_caps(struct tcpm_port *port,
 
 	port->port_type = port->typec_caps.type;
 	port->pd_supported = !fwnode_property_read_bool(fwnode, "pd-disable");
+	port->prefer_sink_host = fwnode_property_read_bool(fwnode,
+							  "xiaomi,sagit-prefer-sink-host");
+	port->max_pd_rev = port->prefer_sink_host ? PD_REV20 : PD_MAX_REV;
 
 	port->slow_charger_loop = fwnode_property_read_bool(fwnode, "slow-charger-loop");
 	if (port->port_type == TYPEC_PORT_SNK)
@@ -6498,7 +6543,7 @@ struct tcpm_port *tcpm_register_port(struct device *dev, struct tcpc_dev *tcpc)
 
 	port->typec_caps.fwnode = tcpc->fwnode;
 	port->typec_caps.revision = 0x0120;	/* Type-C spec release 1.2 */
-	port->typec_caps.pd_revision = 0x0300;	/* USB-PD spec release 3.0 */
+	port->typec_caps.pd_revision = port->max_pd_rev == PD_REV20 ? 0x0200 : 0x0300;
 	port->typec_caps.svdm_version = SVDM_VER_2_0;
 	port->typec_caps.driver_data = port;
 	port->typec_caps.ops = &tcpm_ops;

@@ -87,6 +87,8 @@ fastboot -s "$SERIAL" boot boot-sagit.img
 
 临时启动要求手机已有匹配的 Ubuntu 根分区。如果显示有问题，给打包器追加 `--console` 生成另一个启动镜像，先排查文本模式。启动后核对 `uname -r`、`findmnt /`、`dmesg` 和 `modinfo -n ath10k_core` / `modinfo -n ath10k_snoc`。先验证显示、存储、触摸、USB 和所需设备，再备份当前 boot，以便恢复。确认兼容后，才考虑执行 `fastboot -s "$SERIAL" flash boot boot-sagit.img`。
 
+需要验证 USB‑C 扩展坞边供电边使用外设时，请参考 [扩展坞 5 V PD 候选](usb-host/dock-pd/README.md)。
+
 ## 4. 空机的根文件系统安装
 
 这一步只适用于明确要替换 Android 或旧系统的人员。**刷写 `userdata` 会覆盖当前系统和个人数据。**先从 Recovery 完成可信备份，确认设备为 `sagit`、分区容量足够、有可用的回退方法。

@@ -45,10 +45,14 @@ def main():
     parser.add_argument('--suffix', default='-r7local', help='Choose a unique kernel release suffix')
     parser.add_argument('--cross-compile', help='GNU compiler prefix, including trailing hyphen')
     parser.add_argument('--alpine-root', type=Path, help='Optional existing x86_64 Alpine build root for bubblewrap')
+    parser.add_argument('--dock-pd', action='store_true',
+                        help='Build the experimental Mi 6 fixed-5V USB-C dock profile')
     parser.add_argument('--resume', action='store_true', help='Continue a build with the same inputs')
     args = parser.parse_args()
     if args.jobs < 1 or not re.fullmatch(r'(?:-[A-Za-z0-9._-]{1,24})?', args.suffix):
         parser.error('Use a positive job count and a suffix such as -r7local')
+    if args.dock_pd and not args.suffix:
+        parser.error('The dock profile requires a distinct kernel release suffix')
     out = args.out.resolve()
     if out == ROOT or out in ROOT.parents or out.is_relative_to(ROOT / 'kernel'):
         parser.error('Choose a separate output directory')
@@ -58,6 +62,8 @@ def main():
     config = ROOT / 'config/kernel.config'
     inputs = {'suffix': args.suffix, 'cross_compile': cross, 'config': sha(config),
               'source': str(ROOT), 'alpine_root': str(args.alpine_root.resolve()) if args.alpine_root else None}
+    if args.dock_pd:
+        inputs['dock_pd'] = True
     state = out / 'build-inputs.json'
     if out.exists():
         if not args.resume or not state.is_file() or json.loads(state.read_text()) != inputs:
@@ -65,6 +71,9 @@ def main():
     else:
         out.mkdir(parents=True)
         shutil.copyfile(config, out / '.config')
+        if args.dock_pd:
+            subprocess.run([ROOT / 'kernel/scripts/config', '--file', out / '.config',
+                            '--enable', 'TYPEC', '--enable', 'TYPEC_TCPM'], check=True)
         state.write_text(json.dumps(inputs, indent=2) + '\n')
 
     if args.alpine_root:
@@ -117,6 +126,11 @@ def main():
             if name == 'wifi':
                 symvers.write_bytes(core_symvers)
 
+    if args.dock_pd:
+        dock = 'M=' + build_path + '/external/usb-host/dock-pd'
+        make(jobs, dock, 'modules')
+        make(dock, *stage_args, 'INSTALL_MOD_DIR=updates/mi6-usb-host', 'modules_install')
+
     modules = stage / 'lib/modules' / release
     for link in (modules / 'build', modules / 'source'):
         if link.is_symlink():
@@ -128,7 +142,10 @@ def main():
             raise RuntimeError(f'{name} is not selected from the R7 override: {path}')
 
     make('scripts/dtc/dtc')
-    shutil.copyfile(ROOT / 'platform/final-device-tree.dts', out / 'final-device-tree.dts')
+    dts = (ROOT / 'platform/final-device-tree.dts').read_text()
+    if args.dock_pd:
+        dts += '\n' + (ROOT / 'platform/dock-pd.dtsi').read_text()
+    (out / 'final-device-tree.dts').write_text(dts)
     run(build_path + '/scripts/dtc/dtc', '-q', '-I', 'dts', '-O', 'dtb', '-o',
         build_path + '/msm8998-xiaomi-sagit.dtb', build_path + '/final-device-tree.dts')
     shutil.copyfile(out / 'arch/arm64/boot/Image.gz', out / 'Image.gz')
@@ -153,6 +170,8 @@ def main():
               'kernel_build_id': core_id, 'msm_build_id': msm_id,
               'ipa_external_sha256': sha(ipa) if ipa.is_file() else None,
               'staged_modules': len([p for p in modules.rglob('*') if p.name.endswith(('.ko', '.ko.xz', '.ko.zst'))])}
+    if args.dock_pd:
+        result['dock_pd_module_sha256'] = sha(out / 'external/usb-host/dock-pd/mi6-dock-pd.ko')
     (out / 'BUILD_RESULT.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
 

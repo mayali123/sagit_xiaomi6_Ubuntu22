@@ -12,22 +12,7 @@
 #include <linux/regmap.h>
 #include <linux/workqueue.h>
 
-#define CC_STATUS2 0x130c
-#define CC_STATUS4 0x130e
-#define CC_ATTACHED BIT(0)
-#define CC_DEBOUNCED BIT(4)
-#define CC_SOURCE BIT(7)
-#define CC_RD (BIT(3) | BIT(2))
-#define INPUT_CMD 0x1340
-#define INPUT_SUSPEND BIT(0)
-#define BOOST_STATUS 0x1109
-#define BOOST_READY BIT(3)
-#define BOOST_CMD 0x1140
-#define BOOST_ENABLE BIT(0)
-#define BOOST_CURRENT 0x1152
-#define BOOST_CONFIG 0x1153
-#define BOOST_HW_ENABLE BIT(1)
-#define BOOST_ENGINEERING 0x11c0
+#include "mi6-vbus.h"
 
 static bool vbus;
 module_param(vbus, bool, 0644);
@@ -37,10 +22,9 @@ struct mi6_usb {
 	struct device *dev;
 	struct regmap *map;
 	struct extcon_dev *extcon;
-	struct iio_channel *voltage;
+	struct mi6_vbus supply;
 	struct delayed_work work;
-	bool powered, saved, fault, host;
-	unsigned int saved_input, saved_config, saved_current, saved_engineering;
+	bool fault, host;
 	unsigned int cc4, cc2;
 };
 
@@ -51,89 +35,6 @@ static void mi6_publish(struct mi6_usb *usb, unsigned int cable, bool state)
 	/* extcon_set_state_sync() notifies even if its value did not change. */
 	if (extcon_get_state(usb->extcon, cable) != state)
 		extcon_set_state_sync(usb->extcon, cable, state);
-}
-
-static int mi6_power_off(struct mi6_usb *usb)
-{
-	int rc;
-	if (!usb->saved)
-		return 0;
-	rc = regmap_update_bits(usb->map, BOOST_CMD, BOOST_ENABLE, 0);
-	if (rc)
-		return rc; /* Never restore the input path while boost may still be on. */
-	usb->powered = false;
-	rc = regmap_update_bits(usb->map, BOOST_ENGINEERING, BIT(0), usb->saved_engineering);
-	if (rc)
-		return rc;
-	rc = regmap_update_bits(usb->map, BOOST_CURRENT, GENMASK(2, 0), usb->saved_current);
-	if (rc)
-		return rc;
-	rc = regmap_update_bits(usb->map, BOOST_CONFIG, BOOST_HW_ENABLE, usb->saved_config);
-	if (rc)
-		return rc;
-	rc = regmap_update_bits(usb->map, INPUT_CMD, INPUT_SUSPEND, usb->saved_input);
-	if (!rc)
-		usb->saved = false;
-	return rc;
-}
-
-static int mi6_power_on(struct mi6_usb *usb)
-{
-	unsigned int stat, cc, command;
-	int rc, uv, tries;
-	if (usb->powered)
-		return 0;
-	/* Recheck hardware CC immediately before touching the boost path. */
-	rc = regmap_read(usb->map, CC_STATUS4, &cc);
-	if (rc || (cc & (CC_SOURCE | CC_ATTACHED | CC_DEBOUNCED)) !=
-		  (CC_SOURCE | CC_ATTACHED | CC_DEBOUNCED))
-		return rc ?: -ENOTCONN;
-	rc = iio_read_channel_processed(usb->voltage, &uv);
-	if (rc)
-		return rc;
-	/* This kernel's RRADC scale is uV. Do not drive into an external supply. */
-	if (uv > 1000000)
-		return 0;
-	rc = regmap_read(usb->map, BOOST_CMD, &command);
-	if (rc || (command & BOOST_ENABLE))
-		return rc ?: -EBUSY;
-	if (regmap_read(usb->map, INPUT_CMD, &usb->saved_input) ||
-	    regmap_read(usb->map, BOOST_CONFIG, &usb->saved_config) ||
-	    regmap_read(usb->map, BOOST_CURRENT, &usb->saved_current) ||
-	    regmap_read(usb->map, BOOST_ENGINEERING, &usb->saved_engineering))
-		return -EIO;
-	usb->saved = true;
-	rc = regmap_update_bits(usb->map, INPUT_CMD, INPUT_SUSPEND, INPUT_SUSPEND);
-	if (rc)
-		goto fail;
-	rc = regmap_update_bits(usb->map, BOOST_CONFIG, BOOST_HW_ENABLE, 0);
-	if (rc)
-		goto fail;
-	rc = regmap_update_bits(usb->map, BOOST_ENGINEERING, BIT(0), BIT(0));
-	if (rc)
-		goto fail;
-	/* 250mA + code*250mA; code1 caps output at500mA. */
-	rc = regmap_update_bits(usb->map, BOOST_CURRENT, GENMASK(2, 0), 1);
-	if (rc)
-		goto fail;
-	rc = regmap_update_bits(usb->map, BOOST_CMD, BOOST_ENABLE, BOOST_ENABLE);
-	if (rc)
-		goto fail;
-	for (tries = 0; tries < 20; tries++) {
-		usleep_range(5000, 6000);
-		rc = regmap_read(usb->map, BOOST_STATUS, &stat);
-		if (rc)
-			goto fail;
-		if (stat & BOOST_READY) {
-			usb->powered = true;
-			dev_info(usb->dev, "OTG 5V boost ready, current cap500mA\n");
-			return 0;
-		}
-	}
-	rc = -ETIMEDOUT;
-fail:
-	mi6_power_off(usb);
-	return rc;
 }
 
 static void mi6_poll(struct work_struct *work)
@@ -151,20 +52,20 @@ static void mi6_poll(struct work_struct *work)
 	attached = (usb->cc4 & (CC_ATTACHED | CC_DEBOUNCED)) == (CC_ATTACHED | CC_DEBOUNCED);
 	host = attached && (usb->cc4 & CC_SOURCE) && (usb->cc2 & CC_RD);
 	if (!host) {
-		rc = mi6_power_off(usb);
+		rc = mi6_power_off(&usb->supply);
 		if (rc)
 			goto fail;
 		usb->fault = false;
 	} else if (READ_ONCE(vbus) && !usb->fault) {
-		rc = mi6_power_on(usb);
+		rc = mi6_power_on(&usb->supply, true);
 		if (rc)
 			goto fail;
 	} else if (!READ_ONCE(vbus)) {
-		rc = mi6_power_off(usb);
+		rc = mi6_power_off(&usb->supply);
 		if (rc)
 			goto fail;
 	}
-	if (usb->powered) {
+	if (usb->supply.powered) {
 		rc = regmap_read(usb->map, BOOST_STATUS, &stat);
 		if (rc || !(stat & BOOST_READY)) {
 			if (!rc)
@@ -184,7 +85,7 @@ fail:
 	if (!usb->fault)
 		dev_warn(usb->dev, "CC/boost failure; disabling OTG until detach (rc=%d)\n", rc);
 	usb->fault = true;
-	mi6_power_off(usb);
+	mi6_power_off(&usb->supply);
 	mi6_publish(usb, EXTCON_USB_HOST, false);
 	usb->host = false;
 again:
@@ -195,7 +96,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr, ch
 {
 	struct mi6_usb *usb = dev_get_drvdata(dev);
 	return sysfs_emit(buf, "cc4=0x%02x cc2=0x%02x host=%u boost=%u fault=%u vbus_allowed=%u\n",
-		usb->cc4, usb->cc2, usb->host, usb->powered, usb->fault, READ_ONCE(vbus));
+		usb->cc4, usb->cc2, usb->host, usb->supply.powered, usb->fault, READ_ONCE(vbus));
 }
 static DEVICE_ATTR_RO(status);
 
@@ -212,9 +113,11 @@ static int mi6_probe(struct platform_device *pdev)
 	usb->map = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!usb->map)
 		return -EPROBE_DEFER;
-	usb->voltage = devm_iio_channel_get(usb->dev, "usbin_v");
-	if (IS_ERR(usb->voltage))
-		return PTR_ERR(usb->voltage);
+	usb->supply.dev = usb->dev;
+	usb->supply.map = usb->map;
+	usb->supply.voltage = devm_iio_channel_get(usb->dev, "usbin_v");
+	if (IS_ERR(usb->supply.voltage))
+		return PTR_ERR(usb->supply.voltage);
 	usb->extcon = devm_extcon_dev_allocate(usb->dev, cables);
 	if (IS_ERR(usb->extcon))
 		return PTR_ERR(usb->extcon);
@@ -234,7 +137,7 @@ static void mi6_stop(struct platform_device *pdev)
 {
 	struct mi6_usb *usb = platform_get_drvdata(pdev);
 	cancel_delayed_work_sync(&usb->work);
-	mi6_power_off(usb);
+	mi6_power_off(&usb->supply);
 	mi6_publish(usb, EXTCON_USB_HOST, false);
 }
 

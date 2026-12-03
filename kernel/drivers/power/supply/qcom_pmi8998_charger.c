@@ -191,6 +191,8 @@
 #define ICL_OVERRIDE_BIT				BIT(1)
 #define APSD_RERUN_BIT					BIT(0)
 
+#define USBIN_CMD_IL					0x340
+#define USBIN_SUSPEND_BIT				BIT(0)
 #define CMD_HVDCP_2					0x343
 #define FORCE_5V_BIT					BIT(3)
 #define FORCE_9V_BIT					BIT(4)
@@ -200,6 +202,7 @@
 #define PULSE_COUNT_QC3P0_MASK				GENMASK(5, 0)
 #define USBIN_ADAPTER_ALLOW_CFG				0x360
 #define USBIN_ADAPTER_ALLOW_MASK				GENMASK(3, 0)
+#define USBIN_ADAPTER_ALLOW_5V				0
 #define USBIN_ADAPTER_ALLOW_5V_OR_9V			3
 
 #define TYPE_C_CFG					0x358
@@ -416,6 +419,7 @@ struct smb2_chip {
 	struct power_supply *chg_psy;
 	long default_curr_limit;
 	bool hvdcp_enabled;
+	bool dock_pd;
 	unsigned int hvdcp_polls;
 	struct delayed_work qc_guard_work;
 	bool qc9_requested;
@@ -578,6 +582,9 @@ static int smb2_set_current_limit(struct smb2_chip *chip, unsigned int val)
 {
 	unsigned char val_raw;
 
+	if (chip->dock_pd && val > 1000000)
+		return -ERANGE;
+
 	if (val > 4800000) {
 		dev_err(chip->dev,
 			"Can't set current limit higher than 4800000uA");
@@ -596,6 +603,9 @@ static void smb2_status_change_work(struct work_struct *work)
 	unsigned int charger_type, current_ua;
 	int usb_online, count, rc;
 
+	/* The TCPM port supplies the input limit in USB-PD mode. */
+	if (chip->dock_pd)
+		goto changed;
 	rc = smb2_get_prop_usb_online(chip, &usb_online);
 	if (rc < 0)
 		return;
@@ -647,6 +657,7 @@ static void smb2_status_change_work(struct work_struct *work)
 	chip->default_curr_limit = current_ua;
 
 	smb2_set_current_limit(chip, current_ua);
+changed:
 	power_supply_changed(chip->chg_psy);
 	/* Source-change IRQ is not yet wired in this kernel; bound QC polling. */
 	if (chip->hvdcp_enabled && chip->hvdcp_polls++ < 10)
@@ -982,6 +993,36 @@ static int smb2_hvdcp_return_5v(struct smb2_chip *chip)
 	return rc < 0 ? rc : force_rc;
 }
 
+static int smb2_init_dock_pd(struct smb2_chip *chip)
+{
+	int rc;
+
+	/* TCPM opens the input path when a valid source has attached. */
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
+				USBIN_SUSPEND_BIT, USBIN_SUSPEND_BIT);
+	if (rc)
+		return rc;
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_OPTIONS_1_CFG,
+				AUTO_SRC_DETECT_BIT | HVDCP_EN_BIT |
+				HVDCP_AUTH_ALG_EN_CFG_BIT |
+				HVDCP_AUTONOMOUS_MODE_EN_CFG_BIT, 0);
+	if (rc)
+		return rc;
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_ADAPTER_ALLOW_CFG,
+				USBIN_ADAPTER_ALLOW_MASK, USBIN_ADAPTER_ALLOW_5V);
+	if (rc)
+		return rc;
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_ICL_OPTIONS,
+				USBIN_MODE_CHG_BIT, USBIN_MODE_CHG_BIT);
+	if (rc)
+		return rc;
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_LOAD_CFG,
+				ICL_OVERRIDE_AFTER_APSD_BIT, ICL_OVERRIDE_AFTER_APSD_BIT);
+	if (rc)
+		return rc;
+	return smb2_set_current_limit(chip, 0);
+}
+
 static int smb2_enable_hvdcp(struct smb2_chip *chip)
 {
 	unsigned int mask = HVDCP_EN_BIT | HVDCP_AUTH_ALG_EN_CFG_BIT |
@@ -1163,6 +1204,8 @@ static int smb2_probe(struct platform_device *pdev)
 
 	chip->dev = &pdev->dev;
 	chip->name = pdev->name;
+	chip->dock_pd = of_machine_is_compatible("xiaomi,sagit") &&
+		device_property_read_bool(chip->dev, "xiaomi,sagit-dock-pd");
 
 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chip->regmap) {
@@ -1250,9 +1293,9 @@ static int smb2_probe(struct platform_device *pdev)
 	rc = devm_device_add_groups(chip->dev, smb2_groups);
 	if (rc < 0)
 		return rc;
-	rc = smb2_enable_hvdcp(chip);
+	rc = chip->dock_pd ? smb2_init_dock_pd(chip) : smb2_enable_hvdcp(chip);
 	if (rc < 0)
-		return dev_err_probe(chip->dev, rc, "Couldn't initialize QC detection\n");
+		return dev_err_probe(chip->dev, rc, "Couldn't initialize USB input mode\n");
 
 	device_init_wakeup(chip->dev, 1);
 
