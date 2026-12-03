@@ -13,6 +13,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL = {
     'camera': ('external/imx386', 'mi6-camera'),
+    'v4l2loopback': ('external/v4l2loopback', 'mi6-opencv'),
     'imu': ('imu/driver', 'mi6-imu'),
     'usb-host': ('usb-host', 'mi6-usb-host'),
     'audio-codec': ('audio/machine-codec', 'mi6-audio'),
