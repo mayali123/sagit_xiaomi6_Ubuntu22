@@ -363,8 +363,13 @@ static int smb2_typec_remove(struct platform_device *pdev)
 
 static void smb2_typec_shutdown(struct platform_device *pdev)
 {
-	/* Leave no VBUS, VCONN, or PD PHY state active across a warm handoff. */
+	struct pmic_typec *tcpm = platform_get_drvdata(pdev);
+	bool handoff = tcpm && tcpm->tcpm_port;
+
+	/* Stop PD and VBUS sourcing before returning the port to firmware. */
 	smb2_typec_teardown(pdev);
+	if (handoff)
+		mi6_typec_handoff_to_firmware(tcpm);
 }
 
 static const struct smb2_typec_resources pmi8998_typec_res = {

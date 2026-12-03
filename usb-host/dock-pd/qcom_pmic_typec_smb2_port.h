@@ -17,6 +17,8 @@ struct pmic_typec_port_resources {
 
 extern const struct pmic_typec_port_resources smb2_port_res;
 
+void mi6_typec_handoff_to_firmware(struct pmic_typec *tcpm);
+
 int qcom_pmic_typec_port_probe(struct platform_device *pdev,
 			       struct pmic_typec *tcpm,
 			       const struct pmic_typec_port_resources *res,

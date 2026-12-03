@@ -1343,6 +1343,27 @@ static void smb2_typec_port_stop(struct pmic_typec *tcpm)
 	mutex_unlock(&port->lock);
 }
 
+void mi6_typec_handoff_to_firmware(struct pmic_typec *tcpm)
+{
+	struct pmic_typec_port *port = tcpm->pmic_typec_port;
+	unsigned int boost;
+	int ret;
+
+	/* The IRQs and work are quiesced. Leave Rd for the USB bootloader. */
+	ret = regmap_read(port->regmap, BOOST_CMD, &boost);
+	if (!ret && boost & BOOST_ENABLE)
+		ret = -EBUSY;
+	if (!ret)
+		ret = smb2_set_pbs_locked(port, true);
+	if (!ret)
+		ret = regmap_update_bits(port->regmap, INPUT_CMD, INPUT_SUSPEND, 0);
+	if (!ret)
+		ret = regmap_update_bits(port->regmap, port->base + SMB2_TYPE_C_SW_CTRL_REG,
+					 SMB2_TYPEC_POWER_ROLE_CMD_MASK, SMB2_UFP_EN_CMD_BIT);
+	if (ret)
+		dev_err(port->dev, "USB bootloader handoff failed: %d\n", ret);
+}
+
 int qcom_pmic_typec_port_probe(struct platform_device *pdev,
 			       struct pmic_typec *tcpm,
 			       const struct pmic_typec_port_resources *res,
