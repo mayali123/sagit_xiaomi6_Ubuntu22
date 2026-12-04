@@ -16,6 +16,7 @@
 - 联网熄屏，保持 Wi-Fi 和 SSH 运行。
 - USB RNDIS 网络、SSH 和文件传输。
 - USB OTG 及 CDC ACM、CH340、CP210x、FTDI 串口驱动。
+- 兼容的 USB-C 扩展坞可在 PD 外电和手机 OTG 供电之间自动切换。见[扩展坞供电说明](usb-host/dock-pd/README.md)。
 - 后置 IMX386 预览、自动对焦和 JPEG 拍照。
 - 配套镜像支持用 `cv2.VideoCapture(0)` 读取后摄。见 [OpenCV 部署说明](runtime/opencv/README.md)。
 - 加速度计、陀螺仪、实时数据显示和自动旋转。
@@ -45,7 +46,7 @@ python3 tools/build-kernel.py --jobs 8
 按部署说明安装模块、生成 initramfs 和启动镜像，先通过 `fastboot boot` 临时启动。内核、设备树、模块和图形守护使用同次构建的产物。
 
 - [部署说明](DEPLOY.md) — 根文件系统、固件、IPA 配套和回退步骤。
-- [验证记录](VALIDATION.md) — 完整编译及小米 6 实机启动验证范围。
+- [验证记录](VALIDATION.md) — 完整编译、实机启动和 R7 Dock PD 发布包实刷记录。
 - [源码来源](SOURCES.md) — 上游、驱动对应关系及公开内容。
 
 ## 许可

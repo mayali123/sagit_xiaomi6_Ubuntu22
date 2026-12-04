@@ -1,8 +1,8 @@
 360ae60ea7e3ae5a039051bcdaacc0a5364a5016e1e2e361e51069b8bbc3608e  ./.gitignore
-fa76251680ec3fd3cecce1a5ae35829e4d5cd6d915c55a500458c39ba74810ee  ./DEPLOY.md
+196e044b51e363c23eca63543816f71be14bcf4e550c4e92b720cc347d408e7d  ./DEPLOY.md
 35e9df893a50370efed5b23e0d4e773db05cd5dd2dbd1bafd03a95006655f5e3  ./LICENSE
 0da4fd283f0a77217e4658ef81e55767308530739f55856064a0c595d55bf781  ./SOURCES.md
-fe99ae9ed43c68bd146a93ecb4c8a52ca6e44e00b2c8aa58a3c59fd0a6a7d2a0  ./VALIDATION.md
+45086f4c2ff73be002d041ec080e1a7d9a9b6a0993fa3a3a0e7ac36e018bf43e  ./VALIDATION.md
 de9f56068b5bf622b03751d7e93238f0fe4ee0655c1528e6715886d6f0fba382  ./audio/REFERENCE_SOURCES.json
 7e174e71f9b44af44e65e1108c6d48ca2f36877563a09fa71dd3dbb966396fac  ./audio/kernel-audio.patch
 88fa5da7274779dd19f518b9ad4cf6402b84d4b70b8e58763b727ce094dd86a9  ./audio/machine-codec/HiFi.conf
@@ -50836,7 +50836,7 @@ da2ae1e3b7b4a213edfec6f9ad9d1dd1fda40db5e79359cc716cce904c2c79a2  ./kernel/drive
 a031808d89c6096a0fc57030ba1d3765488f19d960813395647a05a3a014fa8c  ./kernel/drivers/power/supply/power_supply_sysfs.c
 46b7e9c7ab3704694c7aa1d611f370c50939c82414731c8543841643fa35d32d  ./kernel/drivers/power/supply/qcom_fg.c
 42a8e093727e0e96f004ff66d76e251ecc7e9db0cd7343d28f758474b61e8544  ./kernel/drivers/power/supply/qcom_fg.h
-dd917b3d965d1146b4ee7ac22beb31dd306614a17bc4fb8da537c9cd53a35dbb  ./kernel/drivers/power/supply/qcom_pmi8998_charger.c
+b1a5b3cfa9dfbe689b05af47e3108e86a2ad2f19b15c2f7f3f7dbe690f70442b  ./kernel/drivers/power/supply/qcom_pmi8998_charger.c
 e2b4f2180f7d00509353b7e3570ef25eb69651ba51c483dc810c18c6698c32ee  ./kernel/drivers/power/supply/qcom_smbb.c
 481d9c48b98212419b140076a1999075f89b557de5e7a8380b2ba97df0ef87bc  ./kernel/drivers/power/supply/rn5t618_power.c
 fda4488911747995d276141b5e6298c1a5a5f7788cd0b63b81764b977d0c7d77  ./kernel/drivers/power/supply/rt5033_battery.c
@@ -56353,7 +56353,7 @@ fe3ed8e9cebad48acc543f1b4b1213205524bfbc76beb6d3844c12db302375df  ./kernel/drive
 558428b25df389afb34c000989b3e13625be9ec8277b4da8f359c08ddc7fc52e  ./kernel/drivers/usb/typec/tcpm/tcpci_maxim.c
 028e5c710a3599472beff8b0fcb4502b498bc71d6d414393157c5fc68c873feb  ./kernel/drivers/usb/typec/tcpm/tcpci_mt6360.c
 b74f3a153cac505633a6355971fe47c9086d45f0bc0fb636148341f4c5c2980e  ./kernel/drivers/usb/typec/tcpm/tcpci_rt1711h.c
-68376980aa7536eee9ca81290d63428331b1de44b6dddf1db011b0bc2b288465  ./kernel/drivers/usb/typec/tcpm/tcpm.c
+ecd155dfa825f3bb8243b28819cd446e020f041c20de98592febb0adcc710df0  ./kernel/drivers/usb/typec/tcpm/tcpm.c
 1f1f7440c14739e84d60b02cfeab6858e74562b14107c6e5d023cbb8afdcb463  ./kernel/drivers/usb/typec/tcpm/wcove.c
 b99f614fcfc2b14c592299d462eabb2df6e127c4c7d81da91e5aae01bd39a9e1  ./kernel/drivers/usb/typec/tipd/Kconfig
 e2362b006866155bd89c381c6b9db6b5beec77bbe37c3d3f70e923221fce0b50  ./kernel/drivers/usb/typec/tipd/Makefile
@@ -63239,7 +63239,7 @@ bcfe2ab9d600bb0f0b3e157e98daee5d9d5d7a5ae24442b1dfb979fcd00abd6a  ./kernel/inclu
 e54d12fe5d1cf325dc958dbccd619e335986c8038dfd10fd58b2fda5e5f2b9f0  ./kernel/include/linux/usb/sl811.h
 353a294081395eb9feb93e46464b2714cde5c6a44a1e52ffe64df2b070ec5e2b  ./kernel/include/linux/usb/storage.h
 ee4b4f28f7a087a1609c5feead74d7e81e1d1d84985201f3dee64ba397119d67  ./kernel/include/linux/usb/tcpci.h
-1aa2188bfc2d55018f8b67d344b27411164c905b6061c06de4e9b34b374f4cba  ./kernel/include/linux/usb/tcpm.h
+2338f7c8cb4f64d4e2ca1162c031ef0768c49415460bd56eb8c2b7918ac67144  ./kernel/include/linux/usb/tcpm.h
 2c19525e6be1d893c5a85540f7e6c027d15ace11271f855a984d8ba0033195a2  ./kernel/include/linux/usb/tegra_usb_phy.h
 01cc0853fb884fcb7203210031d9cbe16604ec9290cff58b32076348892a3e97  ./kernel/include/linux/usb/typec.h
 875be64f4331677ef11c3c47b2deddf0d7342b737181ade90924cff4bda01929  ./kernel/include/linux/usb/typec_altmode.h
@@ -78135,11 +78135,11 @@ b26286dbf968175add6e6cee5f360e4bb97a2f22061fb89ef9adbda09cd28a08  ./runtime/etc/
 8d748c802e172ec72705eade8b056c03854cbaaac306691599641da24e1eeb24  ./runtime/etc/systemd/system/mi6-usb-gadget.service
 b7736da5b392f1f3bbcf78c4c4cb72dc33d97f594cc9fd3d4c2c3389bd3b5b0b  ./runtime/usr/local/sbin/mi6-graphics-guard
 d7ef3f4929a4c630a51fbf5c69dada75247b3a583f270010d3e012d9064c1614  ./runtime/usr/local/sbin/mi6-usb-gadget
-34c716bc681e6bc5bfc4530d6519ca467f246694960a6280649c244f88b88a36  ./tools/build-kernel.py
+8dc7aca5dc991f50d084197c54f4f3175cd78e5dd1c102d8a3e1836a54cead77  ./tools/build-kernel.py
 e21707d2479e71cbf8ce2c62f9841a7ce3173087a75cc7a31dc7519b445e325f  ./tools/make-boot.py
 961ce1083da560b184335940b262ac32d12cd9c6234585398bb881b86f3b4386  ./tools/make-ipa-overlay.py
 728b9819054845c64a7dccdbb0685f8406a45988b13f2a2362942f319b7b27ec  ./usb-host/Makefile
-6b56336214d832ae299a944fa96c2b67395a2e66aeb8d0aa4751801139db0aa9  ./usb-host/mi6-pmi8998-extcon.c
+a73e1fd4a8e3bdcbd38ca18b81ff2ca2cd09088a4885f7e72e0a58f38ec3fefc  ./usb-host/mi6-pmi8998-extcon.c
 83124273c53c687099929e44321dccf437f6a546e14f89c444f303093020794e  ./verification/BUILD_RESULT.json
 92a2ee546c664d49a8f9394df92e3c65ef86562526d5637578c888e7062d7ace  ./wifi-reconnect/0003-ath10k-gtk-delete-key-workaround.patch
 b3a2027af8e48f547fff118ba413ef7e382ab74f5964b2537379bacd8939673e  ./wifi-reconnect/0004-ath10k-wcn3990-pairwise-delete-no-ack.patch
@@ -78218,8 +78218,8 @@ e7eb48424fca98cff59cf8725bdb7760b51799742963f487130c4bdc85db01ca  ./wifi-reconne
 1b580d975b5aba473b18c0423663618340ab946520f78aaad7ecd2586b70ba90  ./wifi-reconnect/source/wmi.h
 0c6e24eebd3f7869777674a5f576b181bad3fb5e19929dfa8bcb177c171a2e57  ./wifi-reconnect/source/wow.c
 26bdf663baea18e8abf5182b12cf9542ec5d8cbe4e75a4e8c0433813ef88e061  ./wifi-reconnect/source/wow.h
-170f3b3f93b33be9548c1bad53fdf02717c0e85f10f6b9643cfdfddaa6d1fc61  ./README.en.md
-39282895bf6ca4b7be331d614daf712465649f18339cf1c4ba1e66c46be014cd  ./README.md
+6c46a4043cbdc941fb0a78b9cffdeb563ca5ad409309e6f7f0725b9147d55c19  ./README.en.md
+f923b6b5ddc88ab7555eed81580360d7715c079b0563e720333afc60cf9cdf4c  ./README.md
 cb7bc2279010015d355b8f3f2e8f53c5b8f4c423311fc403525e8aca2d5c6e83  ./external/v4l2loopback/AUTHORS
 8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  ./external/v4l2loopback/COPYING
 334c2799ce918caf0842c8f6816e2364ba714ad0a119691ca150419ff0ffcf40  ./external/v4l2loopback/Makefile
@@ -78235,3 +78235,13 @@ f157cd65fd02fd94afb6c5578ea84ae23bfdd2bedd0290ebc7ddfb0798c2b322  ./runtime/open
 3001580ad27e844caf3f83b0e1232faae466f0f33c8aed3b33b0f4365a21de9c  ./runtime/opencv/20-cold-start.conf
 de7488d07ce2f949ba56b7cc19ea93800a7709327b6f7539b581ab2041efc9e0  ./runtime/opencv/README.md
 766a3f060b49426c7b31d8ace0465e90e15cbe288ebf3c54f6ca399872f1052f  ./runtime/opencv/mi6-opencv-feed.py
+6e7bda2428738044a21bb48c21a079e6b4be168d1789de8e28195e7763c6d167  ./platform/dock-pd.dtsi
+ecab0042ac3007a1a7e018c9a219e6ff99175a9ce32f6b11795e998ea7640e75  ./usb-host/dock-pd/Makefile
+2721969133d7fd1d1ef21d6c41932e4c2814114ee3285bf70507262601aa1c8b  ./usb-host/dock-pd/README.md
+0ed62144072c4b2834a8cbcf6b4e06df12f2ffa436670339ae603ffddf287163  ./usb-host/dock-pd/qcom_pmic_typec.h
+daaa8a6b932fe3ee622a19b82555fc6c1df8d72b09cccbd7957337acce072d96  ./usb-host/dock-pd/qcom_pmic_typec_pdphy.c
+8992e25a8eb60bdc80707822a7a5bd38232ebee83c35c0eb446e64a610d7c6cb  ./usb-host/dock-pd/qcom_pmic_typec_pdphy.h
+2fbf3dee7b547598282a173cf09727cab3d5c1de8c03a98e5c61ff4936ccf7b4  ./usb-host/dock-pd/qcom_pmic_typec_smb2_main.c
+bca82026fe77a5799090d1f4e0ede9906913106c4adbeefa6e1e038d60400f84  ./usb-host/dock-pd/qcom_pmic_typec_smb2_port.c
+d683d03252a48ac47f382cecb699e8de2ac536d1ba2b8d09c5e735a2de76716d  ./usb-host/dock-pd/qcom_pmic_typec_smb2_port.h
+e76a352c37e57d385e5e02cb75c38c55b6255acd262ec22f8a8524f08c8a38b3  ./usb-host/mi6-vbus.h

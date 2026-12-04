@@ -16,6 +16,7 @@ Linux 6.0 kernel, device tree, driver sources and build tools for the Xiaomi Mi 
 - Screen-off mode that keeps Wi-Fi and SSH running.
 - USB RNDIS networking, SSH and file transfer.
 - USB OTG and CDC ACM, CH340, CP210x and FTDI serial drivers.
+- Automatic switching between external PD power and phone-supplied OTG power on compatible USB-C docks. See [dock power setup](usb-host/dock-pd/README.md).
 - Rear IMX386 camera preview, autofocus and JPEG capture.
 - The matching image exposes the rear preview through `cv2.VideoCapture(0)`. See [OpenCV setup](runtime/opencv/README.md).
 - Accelerometer, gyroscope, live sensor display and automatic screen rotation.
@@ -45,7 +46,7 @@ The full build was verified with Alpine GCC 15.2.0. To use an existing Alpine bu
 Follow the deployment guide to install modules and generate the initramfs and boot image. Test with `fastboot boot` first. Deploy the kernel, device tree, modules and graphics guard from the same build.
 
 - [Deployment guide](DEPLOY.md) — root filesystem, firmware, IPA setup and rollback.
-- [Validation record](VALIDATION.md) — full build and Mi 6 device boot checks.
+- [Validation record](VALIDATION.md) — full build, Mi 6 boot checks and a clean flash of the R7 Dock PD release.
 - [Source provenance](SOURCES.md) — upstream sources, driver versions and repository contents.
 
 These detailed guides are currently in Chinese. The rebuilt kernel's cellular registration and 4G data transfer still require testing with a SIM card.
